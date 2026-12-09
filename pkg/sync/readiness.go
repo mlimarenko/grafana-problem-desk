@@ -361,7 +361,7 @@ func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfigurati
 		return errors.New("configured rule has not been evaluated")
 	}
 	switch rule.State {
-	case "inactive", "pending", "firing":
+	case "inactive", "pending", "firing", "recovering":
 	default:
 		return errors.New("invalid runtime rule state")
 	}
