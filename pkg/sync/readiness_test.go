@@ -342,6 +342,7 @@ func TestReadinessEmptyAndFailureCases(t *testing.T) {
 		{"missing pause", `{"folder":[{"name":"group","rules":[{"grafana_alert":{"uid":"rule"}}]}]}`, emptyRuntime, `[]`, true, true},
 		{"null runtime", active, `null`, `[]`, true, true},
 		{"missing groups", active, `{"status":"success","data":{}}`, `[]`, true, true},
+		{"runtime group without rules", active, `{"status":"success","data":{"groups":[{}]}}`, `[]`, true, true},
 		{"trailing runtime", active, emptyRuntime + `]`, `[]`, true, true},
 		{"oversized inventory", `{}` + strings.Repeat(" ", 16*1024*1024), emptyRuntime, `[]`, true, true},
 	}
@@ -395,5 +396,74 @@ func TestReadinessEmptyAndFailureCases(t *testing.T) {
 				t.Fatalf("unexpected events: %#v", events)
 			}
 		})
+	}
+}
+
+// Grafana embeds every active instance in the runtime rules document. Large
+// installations exceed the alert snapshot limit there; the runtime parser must
+// stream the document instead of rejecting it by total size.
+func TestReadinessStreamsRuntimeRulesAboveSnapshotLimit(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SyncSnapshot(ctx, 1, time.Now(), []storage.SnapshotAlert{{Fingerprint: "keep", StartsAt: "2026-11-09T00:00:00Z", Labels: map[string]string{"alertname": "Demo"}}}); err != nil {
+		t.Fatal(err)
+	}
+	problems, _, err := getProblems(store, ctx, 1, "active", "", "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := problems[0].ID
+
+	const inventory = `{"folder":[{"name":"group","rules":[{"grafana_alert":{"uid":"rule","is_paused":false,"updated":"2026-11-09T00:00:00Z"}}]}]}`
+	pad := strings.Repeat("x", 700)
+	var runtime strings.Builder
+	runtime.Grow(24 * 1024 * 1024)
+	runtime.WriteString(`{"status":"success","data":{"groups":[{"rules":[`)
+	runtime.WriteString(`{"uid":"rule","state":"inactive","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[{"state":"Normal","labels":{"alertname":"Demo"}}]}`)
+	for rule := 0; rule < 900; rule++ {
+		runtime.WriteString(`,`)
+		fmt.Fprintf(&runtime, `{"uid":"noise-%d","state":"inactive","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[`, rule)
+		for instance := 0; instance < 30; instance++ {
+			if instance > 0 {
+				runtime.WriteString(`,`)
+			}
+			fmt.Fprintf(&runtime, `{"state":"Normal","labels":{"alertname":"Noise","pad":"%s"}}`, pad)
+		}
+		runtime.WriteString(`]}`)
+	}
+	runtime.WriteString(`]}]}}`)
+	document := runtime.String()
+	if len(document) <= 16*1024*1024 {
+		t.Fatalf("runtime document %d bytes must exceed the snapshot limit", len(document))
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/org":
+			_, _ = w.Write([]byte(`{"id":1}`))
+		case "/api/ruler/grafana/api/v1/rules":
+			_, _ = w.Write([]byte(inventory))
+		case "/api/prometheus/grafana/api/v1/rules":
+			_, _ = w.Write([]byte(document))
+		case "/api/alertmanager/grafana/api/v2/alerts":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	if err := problemsync.NewSyncer(nil).Sync(ctx, store, 1, server.URL, "token"); err != nil {
+		t.Fatal(err)
+	}
+	problem, err := store.GetProblemByID(ctx, 1, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem.Status != "recovered" {
+		t.Fatalf("complete snapshot did not recover the episode: %s", problem.Status)
 	}
 }

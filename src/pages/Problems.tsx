@@ -18,6 +18,7 @@ import {
   useStyles2,
 } from '@grafana/ui';
 import { DetailDrawer, type BusyAction } from '../components/DetailDrawer';
+import { resolveDrawerReturnTarget } from '../lib/drawerFocus';
 import { ProblemColumnFilter, type ColumnFilterProps } from '../components/ProblemColumnFilter';
 import { ProblemTable } from '../components/ProblemTable';
 import { ViewOptions } from '../components/ViewOptions';
@@ -394,12 +395,18 @@ function Workspace() {
     return levelDisplay(problem, listing?.levels ?? [], listing?.severityKey ?? '', language).label;
   }
 
+  const drawerOpenerRef = useRef<HTMLElement | null>(null);
+  const tableCardRef = useRef<HTMLElement | null>(null);
+
   function openProblem(problem: Problem) {
     if (problem.id === selectedId) {
       return;
     }
     if (!confirmDiscard()) {
       return;
+    }
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      drawerOpenerRef.current = document.activeElement;
     }
     setActionError(undefined);
     navigate(selectProblem(queryRef.current, problem.id));
@@ -434,8 +441,16 @@ function Workspace() {
     if (!confirmDiscard()) {
       return;
     }
+    const closingId = selectedId;
+    const opener = drawerOpenerRef.current;
+    drawerOpenerRef.current = null;
     setActionError(undefined);
     navigate(closeProblem(queryRef.current), true);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        resolveDrawerReturnTarget(opener, closingId, tableCardRef.current)?.focus();
+      });
+    }
   }
 
   function setDraft(value: string) {
@@ -820,7 +835,7 @@ function Workspace() {
         </Alert>
       )}
 
-      <section className={styles.tableCard} aria-label={m.table.caption} aria-busy={listLoading || refreshing}>
+      <section ref={tableCardRef} className={styles.tableCard} aria-label={m.table.caption} aria-busy={listLoading || refreshing}>
 
         {query.view !== 'problems' && (
           <div className={styles.rangeRow}>

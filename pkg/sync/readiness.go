@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -89,13 +90,25 @@ type runtimeRule struct {
 	Alerts         json.RawMessage `json:"alerts"`
 }
 
-type runtimeRules struct {
-	Status string `json:"status"`
-	Data   *struct {
-		Groups []struct {
-			Rules []runtimeRule `json:"rules"`
-		} `json:"groups"`
-	} `json:"data"`
+// maxRuntimeRulesBytes bounds the streamed runtime rules response. It is a
+// safety budget, not a decode buffer: rules are decoded one at a time, so the
+// memory required depends on the largest single rule, not on the response size.
+const maxRuntimeRulesBytes = 128 * 1024 * 1024
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+type ruleConfiguration struct {
+	paused  bool
+	updated time.Time
 }
 
 func (s *Syncer) readReadiness(ctx context.Context, base *url.URL, token, path string, out any) error {
@@ -130,11 +143,7 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 	if inventory == nil {
 		return errors.New("rule inventory must be a non-null object")
 	}
-	type configuration struct {
-		paused  bool
-		updated time.Time
-	}
-	configured := make(map[string]configuration)
+	configured := make(map[string]ruleConfiguration)
 	for namespace, groups := range inventory {
 		if strings.TrimSpace(namespace) == "" || groups == nil {
 			return errors.New("invalid rule inventory namespace")
@@ -155,18 +164,10 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 				if _, exists := configured[uid]; exists {
 					return errors.New("duplicate configured rule")
 				}
-				configured[uid] = configuration{paused: *rule.GrafanaAlert.Paused, updated: updated}
+				configured[uid] = ruleConfiguration{paused: *rule.GrafanaAlert.Paused, updated: updated}
 			}
 		}
 	}
-	var runtime runtimeRules
-	if err := s.readReadiness(ctx, base, token, "/api/prometheus/grafana/api/v1/rules", &runtime); err != nil {
-		return err
-	}
-	if runtime.Status != "success" || runtime.Data == nil || runtime.Data.Groups == nil {
-		return errors.New("invalid runtime rule response")
-	}
-	seen := make(map[string]bool)
 	deliveries := make(map[string]struct{}, len(alerts))
 	for _, alert := range alerts {
 		uid := alert.Labels["__alert_rule_uid__"]
@@ -185,82 +186,79 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 		}
 		deliveries[deliveryKey(uid, start, labels)] = struct{}{}
 	}
-	for _, group := range runtime.Data.Groups {
-		if group.Rules == nil {
-			return errors.New("invalid runtime rule group")
+	if err := s.verifyRuntimeRules(ctx, base, token, configured, deliveries); err != nil {
+		return err
+	}
+	return nil
+}
+
+// verifyRuntimeRules streams the Prometheus-compatible runtime rules response.
+// Grafana embeds every active instance in this document, so on large
+// installations it is far above the alert snapshot limit. Rules are validated
+// as they are decoded; memory depends on the largest single rule, not on the
+// response size.
+func (s *Syncer) verifyRuntimeRules(ctx context.Context, base *url.URL, token string, configured map[string]ruleConfiguration, deliveries map[string]struct{}) (err error) {
+	const path = "/api/prometheus/grafana/api/v1/rules"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(base, path), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s returned HTTP %d", path, resp.StatusCode)
+	}
+	counter := &countingReader{r: resp.Body}
+	defer func() {
+		if counter.n > maxRuntimeRulesBytes {
+			err = errors.New("source response exceeded the size limit")
 		}
-		for _, rule := range group.Rules {
-			if strings.TrimSpace(rule.UID) == "" || rule.Paused == nil {
-				return errors.New("invalid runtime rule")
+	}()
+	decoder := json.NewDecoder(io.LimitReader(counter, maxRuntimeRulesBytes+1))
+	status := ""
+	dataSeen, groupsSeen := false, false
+	seen := make(map[string]bool)
+	if err := expectJSONDelim(decoder, '{'); err != nil {
+		return fmt.Errorf("invalid %s response: %w", path, err)
+	}
+	for decoder.More() {
+		tokenValue, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("invalid %s response: %w", path, err)
+		}
+		key, _ := tokenValue.(string)
+		switch key {
+		case "status":
+			if err := decoder.Decode(&status); err != nil {
+				return fmt.Errorf("invalid %s response: %w", path, err)
 			}
-			config, exists := configured[rule.UID]
-			if !exists || config.paused {
-				continue
+		case "data":
+			if dataSeen {
+				return fmt.Errorf("invalid %s response: duplicate data", path)
 			}
-			if seen[rule.UID] || *rule.Paused {
-				return errors.New("inconsistent runtime rule")
+			dataSeen = true
+			if err := readRuntimeData(decoder, configured, seen, deliveries, &groupsSeen); err != nil {
+				return fmt.Errorf("invalid %s response: %w", path, err)
 			}
-			seen[rule.UID] = true
-			evaluation, err := time.Parse(time.RFC3339Nano, rule.LastEvaluation)
-			if err != nil || evaluation.IsZero() || evaluation.Before(config.updated) {
-				return errors.New("configured rule has not been evaluated")
-			}
-			switch rule.State {
-			case "inactive", "pending", "firing":
-			default:
-				return errors.New("invalid runtime rule state")
-			}
-			if len(rule.Alerts) == 0 {
-				return errors.New("runtime rule is missing alert instances")
-			}
-			var instances []runtimeAlert
-			if err := json.Unmarshal(rule.Alerts, &instances); err != nil {
-				return errors.New("invalid runtime alert instances")
-			}
-			if rule.State == "firing" && len(instances) == 0 {
-				return errors.New("firing rule has no runtime instances")
-			}
-			hasFiring, hasPending := false, false
-			for _, instance := range instances {
-				if strings.TrimSpace(instance.Labels["alertname"]) == "" {
-					return errors.New("runtime alert is missing labels")
-				}
-				labels := make(map[string]string, len(instance.Labels)+1)
-				for key, value := range instance.Labels {
-					if key != "" && value != "" {
-						labels[key] = value
-					}
-				}
-				state, err := parseInstanceState(instance.State)
-				if err != nil {
-					return err
-				}
-				switch state {
-				case statePending:
-					hasPending = true
-					continue
-				case stateNormal:
-					continue
-				case stateNoData, stateError:
-					labels["rulename"] = labels["alertname"]
-					if state == stateNoData {
-						labels["alertname"] = "DatasourceNoData"
-					} else {
-						labels["alertname"] = "DatasourceError"
-					}
-				case stateAlerting, stateRecovering:
-					hasFiring = true
-				}
-				start, err := NormalizeTimestamp(instance.ActiveAt)
-				_, delivered := deliveries[deliveryKey(rule.UID, start, labels)]
-				if err != nil || !delivered {
-					return errors.New("firing runtime alert is not present in Alertmanager")
-				}
-			}
-			if rule.State == "firing" && !hasFiring || rule.State == "pending" && !hasPending {
-				return errors.New("runtime rule state is inconsistent with its instances")
+		default:
+			if err := skipJSONValue(decoder); err != nil {
+				return fmt.Errorf("invalid %s response: %w", path, err)
 			}
 		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("invalid %s response: %w", path, err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("unexpected trailing content in source response")
+	}
+	if status != "success" || !dataSeen || !groupsSeen {
+		return errors.New("invalid runtime rule response")
 	}
 	for uid, config := range configured {
 		if !config.paused && !seen[uid] {
@@ -268,6 +266,202 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 		}
 	}
 	return nil
+}
+
+func readRuntimeData(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}, groupsSeen *bool) error {
+	if err := expectJSONDelim(decoder, '{'); err != nil {
+		return err
+	}
+	for decoder.More() {
+		tokenValue, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := tokenValue.(string)
+		if key != "groups" {
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+			continue
+		}
+		*groupsSeen = true
+		if err := expectJSONDelim(decoder, '['); err != nil {
+			return err
+		}
+		for decoder.More() {
+			if err := readRuntimeGroup(decoder, configured, seen, deliveries); err != nil {
+				return err
+			}
+		}
+		if _, err := decoder.Token(); err != nil {
+			return err
+		}
+	}
+	_, err := decoder.Token()
+	return err
+}
+
+func readRuntimeGroup(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}) error {
+	if err := expectJSONDelim(decoder, '{'); err != nil {
+		return err
+	}
+	rulesSeen := false
+	for decoder.More() {
+		tokenValue, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := tokenValue.(string)
+		if key != "rules" {
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+			continue
+		}
+		rulesSeen = true
+		if err := expectJSONDelim(decoder, '['); err != nil {
+			return err
+		}
+		for decoder.More() {
+			var rule runtimeRule
+			if err := decoder.Decode(&rule); err != nil {
+				return err
+			}
+			if err := validateRuntimeRule(rule, configured, seen, deliveries); err != nil {
+				return err
+			}
+		}
+		if _, err := decoder.Token(); err != nil {
+			return err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	if !rulesSeen {
+		return errors.New("invalid runtime rule group")
+	}
+	return nil
+}
+
+func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}) error {
+	if strings.TrimSpace(rule.UID) == "" || rule.Paused == nil {
+		return errors.New("invalid runtime rule")
+	}
+	config, exists := configured[rule.UID]
+	if !exists || config.paused {
+		return nil
+	}
+	if seen[rule.UID] || *rule.Paused {
+		return errors.New("inconsistent runtime rule")
+	}
+	seen[rule.UID] = true
+	evaluation, err := time.Parse(time.RFC3339Nano, rule.LastEvaluation)
+	if err != nil || evaluation.IsZero() || evaluation.Before(config.updated) {
+		return errors.New("configured rule has not been evaluated")
+	}
+	switch rule.State {
+	case "inactive", "pending", "firing":
+	default:
+		return errors.New("invalid runtime rule state")
+	}
+	if len(rule.Alerts) == 0 {
+		return errors.New("runtime rule is missing alert instances")
+	}
+	var instances []runtimeAlert
+	if err := json.Unmarshal(rule.Alerts, &instances); err != nil {
+		return errors.New("invalid runtime alert instances")
+	}
+	if rule.State == "firing" && len(instances) == 0 {
+		return errors.New("firing rule has no runtime instances")
+	}
+	hasFiring, hasPending := false, false
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.Labels["alertname"]) == "" {
+			return errors.New("runtime alert is missing labels")
+		}
+		labels := make(map[string]string, len(instance.Labels)+1)
+		for key, value := range instance.Labels {
+			if key != "" && value != "" {
+				labels[key] = value
+			}
+		}
+		state, err := parseInstanceState(instance.State)
+		if err != nil {
+			return err
+		}
+		switch state {
+		case statePending:
+			hasPending = true
+			continue
+		case stateNormal:
+			continue
+		case stateNoData, stateError:
+			labels["rulename"] = labels["alertname"]
+			if state == stateNoData {
+				labels["alertname"] = "DatasourceNoData"
+			} else {
+				labels["alertname"] = "DatasourceError"
+			}
+		case stateAlerting, stateRecovering:
+			hasFiring = true
+		}
+		start, err := NormalizeTimestamp(instance.ActiveAt)
+		_, delivered := deliveries[deliveryKey(rule.UID, start, labels)]
+		if err != nil || !delivered {
+			return errors.New("firing runtime alert is not present in Alertmanager")
+		}
+	}
+	if rule.State == "firing" && !hasFiring || rule.State == "pending" && !hasPending {
+		return errors.New("runtime rule state is inconsistent with its instances")
+	}
+	return nil
+}
+
+func expectJSONDelim(decoder *json.Decoder, want json.Delim) error {
+	tokenValue, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tokenValue.(json.Delim)
+	if !ok || delim != want {
+		return errors.New("invalid runtime rule response")
+	}
+	return nil
+}
+
+func skipJSONValue(decoder *json.Decoder) error {
+	tokenValue, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tokenValue.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		for decoder.More() {
+			if _, err := decoder.Token(); err != nil {
+				return err
+			}
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		_, err = decoder.Token()
+		return err
+	case '[':
+		for decoder.More() {
+			if err := skipJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		_, err = decoder.Token()
+		return err
+	default:
+		return errors.New("invalid runtime rule response")
+	}
 }
 
 func deliveryKey(uid, start string, labels map[string]string) string {

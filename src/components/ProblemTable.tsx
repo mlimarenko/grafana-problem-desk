@@ -87,6 +87,7 @@ export function ProblemTable({ problems, selectedId, now, severityKey, columns, 
                     onOpen(problem);
                   }
                 }}
+                data-problem-trigger={columns.includes('name') ? undefined : problem.id}
                 data-testid="problem-row"
               >
                 {columns.includes('level') && <td>
@@ -96,6 +97,7 @@ export function ProblemTable({ problems, selectedId, now, severityKey, columns, 
                   <button
                     type="button"
                     className={styles.titleButton}
+                    data-problem-trigger={problem.id}
                     aria-label={m.table.open(title)}
                     aria-expanded={selected}
                     onClick={(event) => {
