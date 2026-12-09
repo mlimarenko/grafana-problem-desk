@@ -403,8 +403,14 @@ func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfigurati
 			} else {
 				labels["alertname"] = "DatasourceError"
 			}
-		case stateAlerting, stateRecovering:
+		case stateAlerting:
 			hasFiring = true
+		case stateRecovering:
+			// A recovering instance is already leaving the alerting state; Grafana
+			// may remove its Alertmanager alert before the instance disappears from
+			// the runtime document. Delivery is required only while it still fires.
+			hasFiring = true
+			continue
 		}
 		start, err := NormalizeTimestamp(instance.ActiveAt)
 		_, delivered := deliveries[deliveryKey(rule.UID, start, labels)]
