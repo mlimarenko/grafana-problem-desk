@@ -1,6 +1,6 @@
 import { getBackendSrv } from '@grafana/runtime';
 import type { ResolveRequest } from './lib/deeplink';
-import { buildProblemsRequest, type WorkspaceQuery } from './lib/query';
+import { buildProblemsRequest, compareInstants, isRFC3339, type WorkspaceQuery } from './lib/query';
 import {
   pluginId,
   problemColumns,
@@ -27,10 +27,6 @@ const requestOptions = { showErrorAlert: false, showSuccessAlert: false };
 
 export function emptySummary(): Summary {
   return { active: 0, recovered: 0, acknowledged: 0, unacknowledged: 0, unassigned: 0, byLevel: Object.create(null) };
-}
-
-function emptyFacets(): Facets {
-  return { hosts: [], assignees: [], labelKeys: [] };
 }
 
 function numberValue(value: unknown): number {
@@ -153,7 +149,6 @@ export function normalizeListing(value: unknown): Listing {
       byLevel,
     },
     facets: {
-      hosts: stringArray(facets.hosts),
       assignees: stringArray(facets.assignees),
       labelKeys: stringArray(facets.labelKeys),
     },
@@ -252,6 +247,17 @@ export async function fetchProblems(query: WorkspaceQuery, now: Date): Promise<L
   return normalizeListing(response);
 }
 
+export type SuggestionField = { field: 'host' | 'group' } | { field: 'label'; key: string };
+
+export async function fetchSuggestions(query: WorkspaceQuery, target: SuggestionField, q: string) {
+  const params = { ...buildProblemsRequest(query, new Date()), ...target, q };
+  const result = await getBackendSrv().get<unknown>(`${resource}/suggestions`, params, undefined, requestOptions);
+  if (!isRecord(result) || !Array.isArray(result.values) || typeof result.truncated !== 'boolean') {
+    throw new Error('invalid suggestions');
+  }
+  return { values: stringArray(result.values), truncated: result.truncated };
+}
+
 export async function fetchDetail(problemId: string): Promise<Detail> {
   const response = await getBackendSrv().get<Detail | undefined>(`${resource}/problems/${encodeURIComponent(problemId)}`, undefined, undefined, requestOptions);
   const problem = normalizeProblem(response?.problem);
@@ -313,4 +319,56 @@ export function isOwnershipConflict(error: unknown): boolean {
 
 export async function postSync(): Promise<void> {
   await getBackendSrv().post(`${resource}/sync`, {}, requestOptions);
+}
+
+const alertmanager = '/api/alertmanager/grafana/api/v2';
+export const silenceMinutes = [15, 30, 60, 240, 1440] as const;
+export type SilenceDuration = typeof silenceMinutes[number];
+export type SilenceResult = { status: 'created'; until: string } |
+  { status: 'changed' | 'already' | 'forbidden' | 'failed' | 'unknown' };
+
+// Use the signed-in user's Grafana session, never the plugin's read-only sync token.
+export async function silenceAlert(problem: Problem, minutes: SilenceDuration, comment: string, login: string): Promise<SilenceResult> {
+  const { labels, fingerprint, startsAt } = problem;
+  const entries = Object.entries(labels);
+  if (problem.status !== 'active' || !labels.alertname?.trim() || !fingerprint || !isRFC3339(startsAt) || !login || !comment.trim() ||
+      !silenceMinutes.includes(minutes) || entries.some(([name]) => !name)) {
+    return { status: 'failed' };
+  }
+  const backend = getBackendSrv();
+  let submitted = false;
+  try {
+    const filter = `alertname=${JSON.stringify(labels.alertname)}`;
+    const alerts = await backend.get<unknown>(`${alertmanager}/alerts`, { filter }, undefined, requestOptions);
+    if (!Array.isArray(alerts) || alerts.some((alert) => !isRecord(alert?.labels))) return { status: 'failed' };
+    // Missing labels match empty strings in Alertmanager. Check the actual matcher scope
+    // as well as the exact occurrence so a stale row cannot silence several instances.
+    const matches = alerts.filter((alert) =>
+      entries.every(([name, value]) => (Object.hasOwn(alert.labels, name) ? alert.labels[name] : '') === value));
+    const current = matches[0];
+    if (matches.length !== 1 || current.fingerprint !== fingerprint || typeof current.startsAt !== 'string' ||
+        !isRFC3339(current.startsAt) || compareInstants(current.startsAt, startsAt) !== 0 ||
+        Object.keys(current.labels).length !== entries.length ||
+        !entries.every(([name, value]) => current.labels[name] === value)) {
+      return { status: 'changed' };
+    }
+    const now = Date.now();
+    if (!['active', 'suppressed', 'unprocessed'].includes(current.status?.state) ||
+        typeof current.endsAt !== 'string' || !isRFC3339(current.endsAt) || Date.parse(current.endsAt) <= now) {
+      return { status: 'changed' };
+    }
+    if (current.status.silencedBy?.length > 0) return { status: 'already' };
+    const until = new Date(now + minutes * 60_000).toISOString();
+    submitted = true;
+    const result = await backend.post<unknown>(`${alertmanager}/silences`, {
+      matchers: entries.map(([name, value]) => ({ name, value, isEqual: true, isRegex: false })),
+      startsAt: new Date(now).toISOString(), endsAt: until, createdBy: login, comment: comment.trim(),
+    }, requestOptions);
+    return isRecord(result) && typeof result.silenceID === 'string' && result.silenceID
+      ? { status: 'created', until } : { status: 'unknown' };
+  } catch (error) {
+    const status = errorStatus(error);
+    if (status === 401 || status === 403) return { status: 'forbidden' };
+    return { status: submitted && (!status || status < 0 || status >= 500) ? 'unknown' : 'failed' };
+  }
 }

@@ -70,12 +70,6 @@ func TestListingViewsFiltersAndIsolation(t *testing.T) {
 	if r.Total != 3 || r.Summary.Active != 2 || r.Summary.Recovered != 1 || r.Summary.ByLevel["critical"] != 1 || r.Summary.ByLevel["warning"] != 2 || len(r.Problems) != 1 || r.Problems[0].Fingerprint != "long" {
 		t.Fatalf("recent: %+v", r)
 	}
-	if strings.Contains(strings.Join(r.Facets.Hosts, ","), "PrivateHost") {
-		t.Fatalf("cross-org facet: %+v", r.Facets)
-	}
-	if !strings.Contains(strings.Join(r.Facets.Hosts, ","), "CriticalHost") {
-		t.Fatalf("preferred host missing: %+v", r.Facets)
-	}
 	longID := r.Problems[0].ID
 	q.Set("offset", "1")
 	r2 := list(q.Encode())
@@ -124,7 +118,7 @@ func TestListingViewsFiltersAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	q = url.Values{"assignment": {"assigned"}, "assignee": {"alice"}, "ack": {"acknowledged"}}
-	if r = list(q.Encode()); r.Total != 1 || r.Summary.Acknowledged != 1 || r.Summary.Unassigned != 0 || len(r.Facets.Hosts) != 2 {
+	if r = list(q.Encode()); r.Total != 1 || r.Summary.Acknowledged != 1 || r.Summary.Unassigned != 0 {
 		t.Fatalf("assigned and acknowledged: %+v", r)
 	}
 	for _, tc := range []struct {

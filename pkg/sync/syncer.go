@@ -79,6 +79,7 @@ func ValidateSourceURL(raw string) (*url.URL, error) {
 type alertmanagerAlert struct {
 	Fingerprint  string            `json:"fingerprint"`
 	StartsAt     string            `json:"startsAt"`
+	UpdatedAt    string            `json:"updatedAt"`
 	EndsAt       string            `json:"endsAt"`
 	Status       alertStatus       `json:"status"`
 	Labels       map[string]string `json:"labels"`
@@ -151,22 +152,23 @@ func ComputeFallbackFingerprint(labels map[string]string) string {
 // preserving fractional sub-second precision so that distinct occurrences within the
 // same second retain distinct identities.
 func NormalizeTimestamp(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", errors.New("empty timestamp")
-	}
-	t, err := time.Parse(time.RFC3339Nano, raw)
+	t, err := parseTimestamp(raw)
 	if err != nil {
-		t, err = time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return "", fmt.Errorf("invalid timestamp %q: %w", raw, err)
-		}
+		return "", err
+	}
+	return t.Format(time.RFC3339Nano), nil
+}
+
+func parseTimestamp(raw string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid timestamp %q: %w", raw, err)
 	}
 	t = t.UTC()
 	if t.Year() < 0 || t.Year() > 9999 {
-		return "", errors.New("timestamp outside RFC3339 UTC range")
+		return time.Time{}, errors.New("timestamp outside RFC3339 UTC range")
 	}
-	return t.Format(time.RFC3339Nano), nil
+	return t, nil
 }
 
 func sanitizeError(err error, token string) string {

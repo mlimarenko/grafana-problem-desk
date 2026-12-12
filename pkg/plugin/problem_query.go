@@ -44,12 +44,18 @@ func parseProblemQuery(values url.Values, now time.Time) (storage.ProblemQuery, 
 		}
 		return false
 	}
-	if !enum("view", &q.View, "problems", "recent", "history") || !enum("state", &q.State, "all", "active", "recovered") || !enum("assignment", &q.Assignment, "all", "assigned", "unassigned") || !enum("ack", &q.Ack, "all", "acknowledged", "unacknowledged") || !enum("sort", &q.Sort, "severity", "started", "duration", "recovered", "name", "status", "assignee", "ack") || !enum("order", &q.Order, "asc", "desc") {
+	if !enum("view", &q.View, "problems", "recent", "history") || !enum("state", &q.State, "all", "active", "recovered") || !enum("assignment", &q.Assignment, "all", "assigned", "unassigned") || !enum("ack", &q.Ack, "all", "acknowledged", "unacknowledged") || !enum("sort", &q.Sort, "severity", "started", "duration", "recovered", "name", "host", "status", "assignee", "ack") || !enum("order", &q.Order, "asc", "desc") {
 		return q, invalid
 	}
 	q.Severity, q.WorkState, q.Workflow = values.Get("severity"), values.Get("workState"), values.Get("workflow")
-	q.Host, q.Assignee, q.Search = values.Get("host"), values.Get("assignee"), values.Get("search")
+	q.Host, q.Group, q.Assignee, q.Search = values.Get("host"), values.Get("group"), values.Get("assignee"), values.Get("search")
 	q.LabelKey, q.LabelValue = values.Get("labelKey"), values.Get("labelValue")
+	if v, ok := values["hostExact"]; ok {
+		if v[0] != "1" {
+			return q, invalid
+		}
+		q.HostExact = true
+	}
 	q.Title = strings.TrimSpace(values.Get("title"))
 	if len(values.Get("title")) > 512 || !utf8.ValidString(values.Get("title")) {
 		return q, invalid
@@ -86,7 +92,7 @@ func parseProblemQuery(values url.Values, now time.Time) (storage.ProblemQuery, 
 	}
 	_, hasKey := values["labelKey"]
 	_, hasValue := values["labelValue"]
-	if hasKey != hasValue || (hasKey && q.LabelKey == "") || len(q.Severity) > 256 || len(q.WorkState) > 256 || len(q.Workflow) > 256 || len(q.Host) > 256 || len(q.Assignee) > 256 || len(q.LabelKey) > 256 || len(q.LabelValue) > 1024 {
+	if hasKey != hasValue || (hasKey && q.LabelKey == "") || len(q.Severity) > 256 || len(q.WorkState) > 256 || len(q.Workflow) > 256 || len(q.Host) > 256 || len(q.Group) > 256 || len(q.Assignee) > 256 || len(q.LabelKey) > 256 || len(q.LabelValue) > 1024 {
 		return q, invalid
 	}
 	if v, ok := values["limit"]; ok {
@@ -136,6 +142,34 @@ func parseProblemQuery(values url.Values, now time.Time) (storage.ProblemQuery, 
 	}
 	if q.From.After(q.To) || (q.View == "history" && q.To.Sub(q.From) > 366*24*time.Hour) {
 		return q, invalid
+	}
+	return q, nil
+}
+
+// parseSuggestionQuery reuses parseProblemQuery so /suggestions accepts the
+// same filters as /problems, then validates the completed field, query and key.
+func parseSuggestionQuery(values url.Values, now time.Time) (storage.SuggestionQuery, error) {
+	invalid := errors.New("invalid query")
+	base, err := parseProblemQuery(values, now)
+	if err != nil {
+		return storage.SuggestionQuery{}, err
+	}
+	q := storage.SuggestionQuery{ProblemQuery: base}
+	q.Field, q.Query, q.Key = values.Get("field"), values.Get("q"), values.Get("key")
+	switch q.Field {
+	case "host", "group":
+		if q.Key != "" {
+			return storage.SuggestionQuery{}, invalid
+		}
+	case "label":
+		if q.Key == "" || len(q.Key) > 256 {
+			return storage.SuggestionQuery{}, invalid
+		}
+	default:
+		return storage.SuggestionQuery{}, invalid
+	}
+	if len(q.Query) > 1024 {
+		return storage.SuggestionQuery{}, invalid
 	}
 	return q, nil
 }

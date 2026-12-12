@@ -42,10 +42,20 @@ describe('problem presentation', () => {
   });
 
   it('keeps address and job as secondary target metadata', () => {
-    expect(targetMetadata({ ...example, labels: { address: '10.0.0.5', job: 'node-exporter' } })).toEqual([
+    expect(targetMetadata({ ...example, labels: { host: 'worker', address: '10.0.0.5', job: 'node-exporter' } })).toEqual([
       '10.0.0.5',
       'node-exporter',
     ]);
+  });
+
+  it('shows distinct addresses without repeating the displayed host', () => {
+    const labels = { piping_host_address: '192.0.2.1', piping_primary_ip4: '192.0.2.1', piping_target_address: '192.0.2.1:9100' };
+    const named = { ...example, labels: { ...labels, hostname: 'worker' } };
+    expect(targetName(named)).toBe('worker');
+    expect(targetMetadata(named)).toEqual(['192.0.2.1', '192.0.2.1:9100']);
+    const unnamed = { ...example, labels };
+    expect(targetName(unnamed)).toBe('192.0.2.1');
+    expect(targetMetadata(unnamed)).toEqual(['192.0.2.1:9100']);
   });
 
   it('prefers the operator summary over the rule name', () => {

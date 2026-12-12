@@ -68,8 +68,6 @@ export interface Messages {
   };
   view: {
     title: string;
-    more: string;
-    show: string;
     summary: string;
     actions: string;
     details: string;
@@ -101,10 +99,8 @@ export interface Messages {
     rolling: string;
   };
   filters: {
-    label: string;
     search: string;
     searchPlaceholder: string;
-    severity: string;
     severityAll: string;
     workflow: string;
     workflowAll: string;
@@ -112,17 +108,23 @@ export interface Messages {
     workStateAll: string;
     host: string;
     hostPlaceholder: string;
+    hostContains: string;
+    group: string;
+    allGroups: string;
+    contains: (value: string) => string;
+    useValue: string;
+    refine: string;
+    unavailable: string;
+    byLabel: (key: string, value: string) => string;
     assignee: string;
     assigneePlaceholder: string;
     assignment: string;
     assignmentAll: string;
     assigned: string;
     unassigned: string;
-    ack: string;
     ackAll: string;
     acknowledged: string;
     unacknowledged: string;
-    state: string;
     stateAll: string;
     stateActive: string;
     stateRecovered: string;
@@ -134,15 +136,14 @@ export interface Messages {
     invalidDuration: string;
     textTooLong: string;
     sortRecovered: string;
+    sortBy: string;
+    reverse: string;
     noMatches: string;
-    labels: string;
     labelKey: string;
     labelKeyPlaceholder: string;
     labelValue: string;
     labelValuePlaceholder: string;
-    labelPairHint: string;
     labelPairError: string;
-    apply: string;
     reset: string;
     activeCount: (count: number) => string;
   };
@@ -167,7 +168,6 @@ export interface Messages {
     ack: string;
     open: (name: string) => string;
     noTarget: string;
-    emptyTarget: string;
     untitled: string;
   };
   status: {
@@ -175,6 +175,7 @@ export interface Messages {
     recovered: string;
   };
   workflow: {
+    none: string;
     title: string; select: string; choose: string; start: string; comment: string;
     retired: string; conflict: string; error: string; stale: string; staleState: string; staleRevision: string; adminRequired: string; untrusted: string; missing: string;
     ack: string; owner: string; sourceRecovered: string;
@@ -196,7 +197,7 @@ export interface Messages {
     lastSuccess: (value: string) => string;
     never: string;
     staleTitle: string;
-    staleBody: string;
+    staleBody: (value: string) => string;
   };
   errors: {
     forbidden: string;
@@ -231,6 +232,20 @@ export interface Messages {
     historyBody: string;
     resetFilters: string;
   };
+  silence: {
+    open: string;
+    duration: string;
+    reason: string;
+    scope: (count: number) => string;
+    confirm: string;
+    created: (until: string) => string;
+    already: string;
+    manage: string;
+    changed: string;
+    unknown: string;
+    forbidden: string;
+    failed: string;
+  };
   drawer: {
     title: string;
     sourceRule: string;
@@ -250,6 +265,8 @@ export interface Messages {
     discardConfirm: string;
     activity: string;
     comments: string;
+    noComments: string;
+    noActions: string;
     commentPlaceholder: string;
     addComment: string;
   };
@@ -337,7 +354,7 @@ const en: Messages = {
     utc: 'UTC',
   },
   view: {
-    title: 'View', more: 'More', show: 'Show', summary: 'Summary',
+    title: 'View', summary: 'Summary',
     actions: 'Activity log', details: 'Alert details', localTime: 'Local',
   },
   tabs: {
@@ -366,32 +383,36 @@ const en: Messages = {
     rolling: 'Rolling window; refreshed on each load.',
   },
   filters: {
-    label: 'Filters',
     search: 'Search',
-    searchPlaceholder: 'Rule, host, label value…',
-    severity: 'Severity',
+    searchPlaceholder: 'Rule, host, label…',
     severityAll: 'All severities',
     workflow: 'Workflow',
     workflowAll: 'All workflows',
     workState: 'Workflow state',
     workStateAll: 'All operator states',
     host: 'Host',
-    hostPlaceholder: 'Host contains…',
+    hostPlaceholder: 'All hosts',
+    hostContains: 'Match part of a host name or address',
+    group: 'Group',
+    allGroups: 'All groups',
+    contains: (value) => `Contains “${value}”`,
+    useValue: 'Use the typed value',
+    refine: 'Type more to narrow the list',
+    unavailable: 'Could not load suggestions. Try typing again.',
+    byLabel: (key, value) => `Filter by ${key} = ${value}`,
     assignee: 'Owner',
     assigneePlaceholder: 'Exact login or team',
     assignment: 'Assignment',
     assignmentAll: 'Any owner',
     assigned: 'Assigned',
     unassigned: 'Unassigned',
-    ack: 'Acknowledgement',
     ackAll: 'Any acknowledgement',
     acknowledged: 'Acknowledged',
     unacknowledged: 'Unacknowledged',
-    state: 'State',
     stateAll: 'Active and recovered',
     stateActive: 'Active',
     stateRecovered: 'Recovered',
-    more: 'Filters',
+    more: 'More filters',
     column: (name, active) => `Filter by ${name}${active ? ' (active)' : ''}`,
     titleContains: 'Title contains',
     durationFrom: 'At least (min)',
@@ -399,15 +420,14 @@ const en: Messages = {
     invalidDuration: 'Use nonnegative durations. The minimum must not exceed the maximum.',
     textTooLong: 'The filter value is too long.',
     sortRecovered: 'Sort by recovery time',
+    sortBy: 'Sort by',
+    reverse: 'Reverse sort order',
     noMatches: 'No episodes match the filters',
-    labels: 'Labels',
     labelKey: 'Label',
     labelKeyPlaceholder: 'Select label',
     labelValue: 'Value',
     labelValuePlaceholder: 'Exact value',
-    labelPairHint: 'Both label and value are required.',
     labelPairError: 'Enter both a label and its value.',
-    apply: 'Apply filters',
     reset: 'Reset filters',
     activeCount: (count) => `${count} active ${count === 1 ? 'filter' : 'filters'}`,
   },
@@ -432,7 +452,6 @@ const en: Messages = {
     ack: 'Acknowledgement',
     open: (name) => `Open episode ${name}`,
     noTarget: 'Target not specified',
-    emptyTarget: 'Target not specified',
     untitled: 'Untitled problem',
   },
   status: {
@@ -440,6 +459,7 @@ const en: Messages = {
     recovered: 'Recovered',
   },
   workflow: {
+    none: 'No workflow is available for this episode.',
     title: 'Workflow', select: 'Workflow', choose: 'Choose a workflow',
     start: 'Start workflow', comment: 'Workflow comment', retired: 'This workflow or state is retired.',
     conflict: 'The source is active while operator work is complete. Reopen it using an available transition.',
@@ -464,7 +484,7 @@ const en: Messages = {
     lastSuccess: (value) => `Alerts updated: ${value}`,
     never: 'Alerts have not been loaded yet',
     staleTitle: 'Could not update alerts',
-    staleBody: 'Showing the last known status.',
+    staleBody: (value) => `Showing alerts as of ${value}.`,
   },
   errors: {
     forbidden: 'Your Grafana role does not permit this action.',
@@ -499,6 +519,20 @@ const en: Messages = {
     historyBody: 'No episode overlaps this window. Widen the window or change the filters.',
     resetFilters: 'Reset filters',
   },
+  silence: {
+    open: 'Silence',
+    duration: 'Silence for',
+    reason: 'Reason',
+    scope: (count) => `Grafana will mute notifications matching all ${count} labels below, including repeat alerts. The rule keeps running.`,
+    confirm: 'Create silence',
+    created: (until) => `Notifications muted until ${until}.`,
+    already: 'This alert is already silenced.',
+    manage: 'View silences',
+    changed: 'This alert is no longer active or its labels changed. Refresh the list.',
+    unknown: 'Grafana did not confirm the result. Check existing silences before trying again.',
+    forbidden: 'You do not have permission to silence this alert in Grafana.',
+    failed: 'Could not create the silence. Check the alert and try again.',
+  },
   drawer: {
     title: 'Problem',
     sourceRule: 'Alert rule',
@@ -518,6 +552,8 @@ const en: Messages = {
     discardConfirm: 'Discard your unsent comment?',
     activity: 'History',
     comments: 'Comments',
+    noComments: 'No comments yet.',
+    noActions: 'No activity yet.',
     commentPlaceholder: 'Write a comment…',
     addComment: 'Send',
   },
@@ -606,7 +642,7 @@ const ru: Messages = {
     utc: 'UTC',
   },
   view: {
-    title: 'Вид', more: 'Еще', show: 'Показывать', summary: 'Сводка',
+    title: 'Вид', summary: 'Сводка',
     actions: 'Журнал действий', details: 'Данные алерта', localTime: 'Местное',
   },
   tabs: {
@@ -635,32 +671,36 @@ const ru: Messages = {
     rolling: 'Скользящее окно; обновляется при каждой загрузке.',
   },
   filters: {
-    label: 'Фильтры',
     search: 'Поиск',
-    searchPlaceholder: 'Правило, хост, значение метки…',
-    severity: 'Важность',
+    searchPlaceholder: 'Правило, хост, метка…',
     severityAll: 'Любая важность',
     workflow: 'Процесс',
     workflowAll: 'Все процессы',
     workState: 'Шаг процесса',
     workStateAll: 'Все состояния оператора',
     host: 'Хост',
-    hostPlaceholder: 'Хост содержит…',
+    hostPlaceholder: 'Все хосты',
+    hostContains: 'Искать по части имени или адреса',
+    group: 'Группа',
+    allGroups: 'Все группы',
+    contains: (value) => `Содержит «${value}»`,
+    useValue: 'Использовать введённое значение',
+    refine: 'Уточните запрос, чтобы увидеть остальные варианты',
+    unavailable: 'Подсказки не загрузились. Повторите ввод.',
+    byLabel: (key, value) => `Отобрать по метке ${key} = ${value}`,
     assignee: 'Ответственный',
     assigneePlaceholder: 'Точный логин или команда',
     assignment: 'Назначение',
     assignmentAll: 'Любой ответственный',
     assigned: 'Назначено',
     unassigned: 'Не назначено',
-    ack: 'Подтверждение',
     ackAll: 'Любое подтверждение',
     acknowledged: 'Подтверждено',
     unacknowledged: 'Без подтверждения',
-    state: 'Состояние',
     stateAll: 'Активные и восстановленные',
     stateActive: 'Активные',
     stateRecovered: 'Восстановленные',
-    more: 'Фильтры',
+    more: 'Ещё фильтры',
     column: (name, active) => `Фильтр: ${name}${active ? ' (применен)' : ''}`,
     titleContains: 'Название содержит',
     durationFrom: 'От (мин)',
@@ -668,15 +708,14 @@ const ru: Messages = {
     invalidDuration: 'Укажите неотрицательные значения. Минимум не должен превышать максимум.',
     textTooLong: 'Сократите значение фильтра.',
     sortRecovered: 'Сортировать по времени восстановления',
+    sortBy: 'Сортировка',
+    reverse: 'Изменить порядок сортировки',
     noMatches: 'Нет эпизодов по выбранным фильтрам',
-    labels: 'Метки',
     labelKey: 'Метка',
     labelKeyPlaceholder: 'Выберите метку',
     labelValue: 'Значение',
     labelValuePlaceholder: 'Точное значение',
-    labelPairHint: 'Нужны и метка, и значение.',
     labelPairError: 'Укажите метку и её значение.',
-    apply: 'Применить фильтры',
     reset: 'Сбросить фильтры',
     activeCount: (count) => `${ruCount(count, 'активный фильтр', 'активных фильтра', 'активных фильтров')}`,
   },
@@ -701,7 +740,6 @@ const ru: Messages = {
     ack: 'Подтверждение',
     open: (name) => `Открыть эпизод ${name}`,
     noTarget: 'Цель не указана',
-    emptyTarget: 'Цель не указана',
     untitled: 'Проблема без названия',
   },
   status: {
@@ -709,6 +747,7 @@ const ru: Messages = {
     recovered: 'Восстановлена',
   },
   workflow: {
+    none: 'Для этого эпизода нет доступных процессов.',
     title: 'Процесс', select: 'Процесс', choose: 'Выберите процесс',
     start: 'Запустить процесс', comment: 'Комментарий к процессу', retired: 'Процесс или состояние выведены из использования.',
     conflict: 'Источник активен, но работа оператора завершена. Повторно откройте её доступным переходом.',
@@ -733,7 +772,7 @@ const ru: Messages = {
     lastSuccess: (value) => `Алерты обновлены: ${value}`,
     never: 'Алерты еще не загружались',
     staleTitle: 'Не удалось обновить алерты',
-    staleBody: 'Показано последнее известное состояние.',
+    staleBody: (value) => `Показаны данные на ${value}.`,
   },
   errors: {
     forbidden: 'Ваша роль Grafana не разрешает это действие.',
@@ -760,13 +799,27 @@ const ru: Messages = {
     retry: 'Повторить поиск',
   },
   empty: {
-    problemsTitle: 'Нет горящих эпизодов',
-    problemsBody: 'Собираются только горящие алерты. Измените фильтры или дождитесь следующей синхронизации.',
+    problemsTitle: 'Нет активных проблем',
+    problemsBody: 'Недавно устранённые проблемы можно посмотреть на вкладке «Недавние».',
     recentTitle: 'Нет недавних эпизодов',
     recentBody: 'В этом окне нет активных или восстановленных эпизодов. Расширьте окно или измените фильтры.',
     historyTitle: 'Нет истории эпизодов',
     historyBody: 'Ни один эпизод не пересекается с этим окном. Расширьте окно или измените фильтры.',
     resetFilters: 'Сбросить фильтры',
+  },
+  silence: {
+    open: 'Заглушить',
+    duration: 'На сколько',
+    reason: 'Причина',
+    scope: (count) => `Grafana отключит уведомления при совпадении всех меток ниже (${count}), включая повторные срабатывания. Правило продолжит работать.`,
+    confirm: 'Отключить уведомления',
+    created: (until) => `Уведомления отключены до ${until}.`,
+    already: 'Уведомления для этого алерта уже отключены.',
+    manage: 'Открыть заглушения',
+    changed: 'Алерт уже не активен или его метки изменились. Обновите список.',
+    unknown: 'Grafana не подтвердила результат. Перед повтором проверьте список заглушений.',
+    forbidden: 'У вас нет права отключать уведомления этого алерта в Grafana.',
+    failed: 'Не удалось отключить уведомления. Проверьте алерт и повторите попытку.',
   },
   drawer: {
     title: 'Проблема',
@@ -787,6 +840,8 @@ const ru: Messages = {
     discardConfirm: 'Закрыть без отправки комментария?',
     activity: 'История',
     comments: 'Комментарии',
+    noComments: 'Комментариев пока нет.',
+    noActions: 'Действий пока нет.',
     commentPlaceholder: 'Написать комментарий…',
     addComment: 'Отправить',
   },

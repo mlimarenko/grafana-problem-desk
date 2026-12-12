@@ -321,6 +321,7 @@ func TestReadinessEmptyAndFailureCases(t *testing.T) {
 	const emptyRuntime = `{"status":"success","data":{"groups":[]}}`
 	const pending = `{"status":"success","data":{"groups":[{"rules":[{"uid":"rule","state":"pending","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[{"state":"Pending","labels":{"alertname":"Demo"}}]}]}]}}`
 	const firing = `{"status":"success","data":{"groups":[{"rules":[{"uid":"rule","state":"firing","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[{"state":"Alerting","activeAt":"2026-11-09T00:00:00Z","labels":{"alertname":"Demo","host":"a"}},{"state":"Alerting","activeAt":"2026-11-09T00:00:00Z","labels":{"alertname":"Demo","host":"b"}}]}]}]}}`
+	const resumed = `[{"fingerprint":"a","startsAt":"2026-11-08T00:00:00Z","updatedAt":"2026-11-09T00:00:01Z","endsAt":"2026-11-09T00:05:00Z","status":{"state":"active"},"labels":{"__alert_rule_uid__":"rule","alertname":"Demo","host":"a"}},{"fingerprint":"b","startsAt":"2026-11-09T00:00:00Z","status":{"state":"active"},"labels":{"__alert_rule_uid__":"rule","alertname":"Demo","host":"b"}}]`
 	cases := []struct {
 		name, inventory, runtime, alerts string
 		wantError, active                bool
@@ -340,6 +341,12 @@ func TestReadinessEmptyAndFailureCases(t *testing.T) {
 		{"recovering rule", active, `{"status":"success","data":{"groups":[{"rules":[{"uid":"rule","state":"recovering","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[{"state":"Recovering","activeAt":"2026-11-09T00:00:00Z","labels":{"alertname":"Demo"}}]}]}]}}`, `[{"fingerprint":"a","startsAt":"2026-11-09T00:00:00Z","status":{"state":"active"},"labels":{"__alert_rule_uid__":"rule","alertname":"Demo"}}]`, false, false},
 		{"recovering alert absent from Alertmanager", active, `{"status":"success","data":{"groups":[{"rules":[{"uid":"rule","state":"recovering","isPaused":false,"lastEvaluation":"2026-11-09T00:00:01Z","alerts":[{"state":"Recovering","activeAt":"2026-11-09T00:00:00Z","labels":{"alertname":"Demo"}}]}]}]}}`, `[]`, false, false},
 		{"old occurrence is not current delivery", active, firing, `[{"fingerprint":"a","startsAt":"2026-11-08T00:00:00Z","status":{"state":"active"},"labels":{"__alert_rule_uid__":"rule","alertname":"Demo","host":"a"}},{"fingerprint":"b","startsAt":"2026-11-09T00:00:00Z","status":{"state":"active"},"labels":{"__alert_rule_uid__":"rule","alertname":"Demo","host":"b"}}]`, true, true},
+		{"continuous delivery refreshed after returning to alerting", active, firing, resumed, false, false},
+		{"old delivery not refreshed since re-entry", active, firing, strings.Replace(resumed, "2026-11-09T00:00:01Z", "2026-11-08T23:59:59Z", 1), true, true},
+		{"expired delivery at re-entry", active, firing, strings.Replace(resumed, "00:05:00Z", "00:00:00Z", 1), true, true},
+		{"delivery expired before latest evaluation", active, strings.Replace(firing, "00:00:01Z", "00:06:00Z", 1), resumed, true, true},
+		{"refreshed delivery with a different host", active, firing, strings.Replace(resumed, `"host":"a"`, `"host":"c"`, 1), true, true},
+		{"ambiguous continuous delivery", active, firing, strings.Replace(resumed, `"host":"b"`, `"host":"a"`, 1), true, true},
 		{"bad inventory", `{"folder":null}`, emptyRuntime, `[]`, true, true},
 		{"missing pause", `{"folder":[{"name":"group","rules":[{"grafana_alert":{"uid":"rule"}}]}]}`, emptyRuntime, `[]`, true, true},
 		{"null runtime", active, `null`, `[]`, true, true},

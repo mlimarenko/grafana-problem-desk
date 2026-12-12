@@ -4,7 +4,7 @@ import type { GrafanaTheme2 } from '@grafana/data';
 import { Button, Field, IconButton, Input, RadioButtonList, Toggletip, useStyles2 } from '@grafana/ui';
 import { useI18n } from '../i18n';
 import { dateTimeLocalToISO, toDateTimeLocalValue } from '../i18n/format';
-import { clearColumnFilter, columnFilterActive, compareInstants, type SortKey, type WorkspaceQuery } from '../lib/query';
+import { clearColumnFilter, columnFilterActive, compareInstants, fitsFilter, type SortKey, type WorkspaceQuery } from '../lib/query';
 import { compareLevels, type Level, type Listing, type PolicyColumn } from '../model';
 
 export interface ColumnFilterProps {
@@ -88,7 +88,7 @@ function FilterEditor({ column, query, levels, facets, onFilter, onSort, close }
     let patch: Partial<WorkspaceQuery>;
     switch (column) {
       case 'level': patch = { severity: draft.severity }; break;
-      case 'name': patch = { title: draft.title.trim(), host: draft.host.trim() }; break;
+      case 'name': patch = { title: draft.title.trim() }; break;
       case 'status': patch = { state: draft.state }; break;
       case 'owner': patch = { assignee: draft.assignment === 'unassigned' ? '' : draft.assignee.trim(), assignment: draft.assignment }; break;
       case 'ack': patch = { ack: draft.ack }; break;
@@ -111,9 +111,7 @@ function FilterEditor({ column, query, levels, facets, onFilter, onSort, close }
         break;
       }
     }
-    const encoder = new TextEncoder();
-    if (encoder.encode(patch.title ?? '').length > 512 || encoder.encode(patch.host ?? '').length > 256 ||
-        encoder.encode(patch.assignee ?? '').length > 256) {
+    if (!fitsFilter(patch.title ?? '', 512) || !fitsFilter(patch.assignee ?? '', 256)) {
       return setError(m.filters.textTooLong);
     }
     onFilter(patch);
@@ -144,19 +142,10 @@ function FilterEditor({ column, query, levels, facets, onFilter, onSort, close }
           onChange={(value) => change({ severity: value.slice(levelPrefix.length) })} />
       )}
       {column === 'name' && (
-        <>
-          <Field label={m.filters.titleContains}>
-            <Input aria-label={m.filters.titleContains} maxLength={512} value={draft.title}
-              onChange={(event) => change({ title: event.currentTarget.value })} />
-          </Field>
-          <Field label={m.filters.host}>
-            <Input aria-label={m.filters.host} list="column-filter-hosts" maxLength={256} placeholder={m.filters.hostPlaceholder}
-              value={draft.host} onChange={(event) => change({ host: event.currentTarget.value })} />
-          </Field>
-          <datalist id="column-filter-hosts">
-            {facets?.hosts.map((host) => <option key={host} value={host} />)}
-          </datalist>
-        </>
+        <Field label={m.filters.titleContains}>
+          <Input aria-label={m.filters.titleContains} maxLength={512} value={draft.title}
+            onChange={(event) => change({ title: event.currentTarget.value })} />
+        </Field>
       )}
       {column === 'status' && (
         <RadioButtonList<WorkspaceQuery['state']> name="status" options={statusOptions.slice()} value={draft.state}

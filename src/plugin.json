@@ -12,9 +12,13 @@
     "keywords": ["alerting", "problems", "incidents", "acknowledgement"],
     "logos": { "small": "img/logo.svg", "large": "img/logo.svg" },
     "links": [{ "name": "Documentation", "url": "https://github.com/mlimarenko/grafana-problem-desk#readme" }],
-    "version": "0.3.1",
-    "updated": "2026-11-10",
-    "screenshots": []
+    "version": "0.3.7",
+    "updated": "2026-12-12",
+    "screenshots": [
+      { "name": "Active problems", "path": "docs/assets/problem-desk.png" },
+      { "name": "Alert details", "path": "docs/assets/alert-details.png" },
+      { "name": "Mobile view", "path": "docs/assets/mobile.png" }
+    ]
   },
   "includes": [{ "type": "page", "name": "Problems", "path": "/a/mlimarenko-problemdesk-app", "role": "Viewer", "addToNav": true, "defaultNav": true }],
   "dependencies": { "grafanaDependency": ">=13.3.0", "plugins": [] }

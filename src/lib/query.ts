@@ -9,7 +9,7 @@ export type RangePreset = (typeof rangePresets)[number];
 export type StateFilter = 'all' | 'active' | 'recovered';
 export type AssignmentFilter = 'all' | 'assigned' | 'unassigned';
 export type AckFilter = 'all' | 'acknowledged' | 'unacknowledged';
-const sortKeys = ['severity', 'name', 'status', 'started', 'duration', 'assignee', 'ack', 'recovered'] as const;
+const sortKeys = ['severity', 'host', 'name', 'status', 'started', 'duration', 'assignee', 'ack', 'recovered'] as const;
 export type SortKey = (typeof sortKeys)[number];
 export type SortOrder = 'asc' | 'desc';
 export type PageSize = 25 | 50 | 100;
@@ -37,6 +37,8 @@ export interface WorkspaceQuery extends DeepLinkQuery {
   workflow: string;
   workState: string;
   host: string;
+  hostExact: boolean;
+  group: string;
   assignee: string;
   assignment: AssignmentFilter;
   ack: AckFilter;
@@ -65,7 +67,7 @@ export const maxCustomRangeMs = 366 * 24 * 60 * 60 * 1000;
 const bounds = ['title', 'startedFrom', 'startedTo', 'minDuration', 'maxDuration'] as const;
 const columnScopes = {
   level: { severity: '' },
-  name: { title: '', host: '' },
+  name: { title: '' },
   status: { state: 'all' },
   started: { startedFrom: '', startedTo: '' },
   duration: { minDuration: '', maxDuration: '' },
@@ -111,6 +113,11 @@ function read(value: string | null, max: number): string {
 
 function readRaw(value: string | null): string {
   return value ?? '';
+}
+
+const encoder = new TextEncoder();
+export function fitsFilter(value: string, maxBytes: number): boolean {
+  return encoder.encode(value).length <= maxBytes;
 }
 
 function readInstant(value: string | null): string {
@@ -173,6 +180,10 @@ export function parseQuery(search: string, defaults?: { recent: Exclude<RangePre
   const offsetValue = Number(params.get('offset'));
   const offset = Number.isInteger(offsetValue) && offsetValue > 0 ? offsetValue : 0;
   const title = read(params.get('title'), 512);
+  const hostName = read(params.get('host'), 256);
+  const host = fitsFilter(hostName, 256) ? hostName : '';
+  const group = readRaw(params.get('group'));
+  const searchText = read(params.get('search'), 512);
   let startedFrom = readInstant(params.get('startedFrom'));
   let startedTo = readInstant(params.get('startedTo'));
   if (startedFrom && startedTo && compareInstants(startedFrom, startedTo) > 0) {
@@ -193,16 +204,18 @@ export function parseQuery(search: string, defaults?: { recent: Exclude<RangePre
     severity: read(params.get('severity'), 32),
     workflow: read(params.get('workflow'), 32),
     workState: read(params.get('workState'), 32),
-    host: read(params.get('host'), 256),
+    host,
+    hostExact: Boolean(host) && params.get('hostExact') === '1',
+    group: fitsFilter(group, 256) ? group : '',
     assignee: read(params.get('assignee'), 256),
     assignment: oneOf(params.get('assignment'), ['all', 'assigned', 'unassigned'], 'all'),
     ack: oneOf(params.get('ack'), ['all', 'acknowledged', 'unacknowledged'], 'all'),
-    title: new TextEncoder().encode(title).length <= 512 ? title : '',
+    title: fitsFilter(title, 512) ? title : '',
     startedFrom,
     startedTo,
     minDuration,
     maxDuration,
-    search: read(params.get('search'), 512),
+    search: fitsFilter(searchText, 1024) ? searchText : '',
     labelKey: readRaw(params.get('labelKey')),
     labelValue: readRaw(params.get('labelValue')),
     labelKeyPresent: params.has('labelKey'),
@@ -284,6 +297,9 @@ export function resetFilters(query: WorkspaceQuery): WorkspaceQuery {
     ...columnScopes.duration,
     ...columnScopes.owner,
     ...columnScopes.ack,
+    host: '',
+    hostExact: false,
+    group: '',
     workflow: '',
     workState: '',
     search: '',
@@ -297,6 +313,8 @@ export function resetFilters(query: WorkspaceQuery): WorkspaceQuery {
 
 export function activeFilterCount(query: WorkspaceQuery): number {
   let count = (Object.keys(columnScopes) as PolicyColumn[]).filter((column) => columnFilterActive(column, query)).length;
+  if (query.host) count += 1;
+  if (query.group) count += 1;
   if (query.workflow) count += 1;
   if (query.workState) count += 1;
   if (query.search) count += 1;
@@ -323,8 +341,19 @@ export function rangeWindow(query: WorkspaceQuery, now: Date): RangeWindow | und
 
 export type ProblemsRequest = Record<string, string | number>;
 
+function targetFilters(query: WorkspaceQuery): Record<string, string> {
+  const filters: Record<string, string> = {};
+  if (query.host) {
+    filters.host = query.host;
+    if (query.hostExact) filters.hostExact = '1';
+  }
+  if (query.group) filters.group = query.group;
+  return filters;
+}
+
 export function buildProblemsRequest(query: WorkspaceQuery, now: Date): ProblemsRequest {
   const request: ProblemsRequest = {
+    ...targetFilters(query),
     view: query.view,
     sort: query.sort,
     order: query.order,
@@ -342,7 +371,6 @@ export function buildProblemsRequest(query: WorkspaceQuery, now: Date): Problems
   if (query.severity) request.severity = query.severity;
   if (query.workflow) request.workflow = query.workflow;
   if (query.workState) request.workState = query.workState;
-  if (query.host) request.host = query.host;
   if (query.assignee) request.assignee = query.assignee;
   if (query.assignment !== 'all') request.assignment = query.assignment;
   if (query.ack !== 'all') request.ack = query.ack;
@@ -354,7 +382,7 @@ export function buildProblemsRequest(query: WorkspaceQuery, now: Date): Problems
 }
 
 export function serializeQuery(query: WorkspaceQuery): URLSearchParams {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(targetFilters(query));
   if (query.view !== 'problems') params.set('view', query.view);
   if (query.view !== 'problems') {
     if (query.rangeExplicit) params.set('range', query.range);
@@ -367,7 +395,6 @@ export function serializeQuery(query: WorkspaceQuery): URLSearchParams {
   if (query.severity) params.set('severity', query.severity);
   if (query.workflow) params.set('workflow', query.workflow);
   if (query.workState) params.set('workState', query.workState);
-  if (query.host) params.set('host', query.host);
   if (query.assignee) params.set('assignee', query.assignee);
   if (query.assignment !== 'all') params.set('assignment', query.assignment);
   if (query.ack !== 'all') params.set('ack', query.ack);
@@ -409,6 +436,8 @@ const ownedKeys = new Set([
   'workflow',
   'workState',
   'host',
+  'hostExact',
+  'group',
   'assignee',
   'assignment',
   'ack',

@@ -219,6 +219,16 @@ func (a *App) CallResource(ctx context.Context, req *backend.CallResourceRequest
 		}
 		return a.handleGetProblems(ctx, pc.OrgID, queryVals, sender)
 	}
+	// Route: GET /suggestions
+	if cleanPath == "suggestions" {
+		if req.Method != http.MethodGet {
+			return sendJSON(sender, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		}
+		if queryErr != nil || len(rawQuery) > 16*1024 {
+			return sendJSON(sender, http.StatusBadRequest, map[string]string{"error": "invalid query"})
+		}
+		return a.handleGetSuggestions(ctx, pc.OrgID, queryVals, sender)
+	}
 	if cleanPath == "resolve" {
 		if req.Method != http.MethodGet {
 			return sendJSON(sender, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -323,6 +333,18 @@ func (a *App) handleGetProblems(ctx context.Context, orgID int64, query url.Valu
 
 	resp.Source = syncStatus
 
+	return sendJSON(sender, http.StatusOK, resp)
+}
+
+func (a *App) handleGetSuggestions(ctx context.Context, orgID int64, query url.Values, sender backend.CallResourceResponseSender) error {
+	options, err := parseSuggestionQuery(query, time.Now().UTC())
+	if err != nil {
+		return sendJSON(sender, http.StatusBadRequest, map[string]string{"error": "invalid query"})
+	}
+	resp, err := a.store.GetSuggestions(ctx, orgID, options)
+	if err != nil {
+		return sendJSON(sender, http.StatusInternalServerError, map[string]string{"error": "failed to list suggestions"})
+	}
 	return sendJSON(sender, http.StatusOK, resp)
 }
 

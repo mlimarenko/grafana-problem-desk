@@ -8,7 +8,7 @@ import { levelColor, type LevelTone, type Problem } from '../model';
 export function SeverityBadge({ label, tone }: { label: string; tone: LevelTone }) {
   const styles = useStyles2(getStyles);
   const icon = tone === 'red' ? 'exclamation-triangle' : tone === 'orange' || tone === 'yellow' ? 'exclamation-circle' : tone === 'blue' ? 'info-circle' : 'circle';
-  return <span className={styles.level(tone)}><Icon name={icon} size="sm" />{label}</span>;
+  return <span className={styles.level(tone)} title={label}><Icon name={icon} size="lg" /><span>{label}</span></span>;
 }
 
 export function ProblemStatus({ status }: { status: Problem['status'] }) {
@@ -22,21 +22,19 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: inline-flex;
     max-width: 100%;
     align-items: center;
-    gap: ${theme.spacing(0.5)};
-    padding: 2px ${theme.spacing(1)};
-    border: 1px solid currentColor;
-    border-radius: ${theme.shape.radius.default};
-    color: ${levelColor(theme, tone)};
-    font-size: ${theme.typography.bodySmall.fontSize};
+    gap: ${theme.spacing(0.75)};
+    color: ${theme.colors.text.primary};
     font-weight: ${theme.typography.fontWeightMedium};
-    overflow-wrap: anywhere;
+    vertical-align: middle;
+    svg { color: ${levelColor(theme, tone)}; flex-shrink: 0; }
+    span { overflow-wrap: anywhere; }
   `,
   status: (status: Problem['status']) => css`
     display: inline-flex;
     max-width: 100%;
     align-items: center;
     gap: ${theme.spacing(0.5)};
-    color: ${status === 'active' ? theme.colors.error.text : theme.colors.success.text};
+    color: ${theme.colors.text.primary};
     font-weight: ${theme.typography.fontWeightMedium};
     overflow-wrap: anywhere;
     &::before {

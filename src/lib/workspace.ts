@@ -1,8 +1,21 @@
-import { pageCount } from './query';
+import type { KeyboardEvent } from 'react';
+import { fitsFilter, pageCount } from './query';
 import type { MinimumRole } from '../model';
 
 export function roleAllows(actor: string | undefined, required: MinimumRole): boolean {
   return actor === 'Admin' || (actor === 'Editor' && required === 'editor');
+}
+
+export function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:not([aria-disabled="true"])'));
+  const index = tabs.findIndex((tab) => tab === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const step = event.key === 'ArrowRight' ? 1 : -1;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
+  tabs[next].focus();
+  tabs[next].click();
 }
 
 export function correctedOffset(offset: number, limit: number, total: number): number {
@@ -29,6 +42,5 @@ export async function submitCommentDraft(
 }
 
 export function validLabelFilter(key: string, value: string): boolean {
-  const encoder = new TextEncoder();
-  return (key !== '' || value === '') && encoder.encode(key).length <= 256 && encoder.encode(value).length <= 1024;
+  return (key !== '' || value === '') && fitsFilter(key, 256) && fitsFilter(value, 1024);
 }

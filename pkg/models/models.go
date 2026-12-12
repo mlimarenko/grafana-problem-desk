@@ -71,9 +71,14 @@ type ProblemSummary struct {
 }
 
 type ProblemFacets struct {
-	Hosts     []string `json:"hosts"`
 	Assignees []string `json:"assignees"`
 	LabelKeys []string `json:"labelKeys"`
+}
+
+// SuggestionResponse is the body of GET /suggestions.
+type SuggestionResponse struct {
+	Values    []string `json:"values"`
+	Truncated bool     `json:"truncated"`
 }
 
 // ProblemDetailsResponse represents the problem details with comments and audit events.

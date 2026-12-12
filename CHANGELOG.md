@@ -1,34 +1,44 @@
 # Changelog
 
+## 0.3.7 — Host search and timed silences
+
+### Find an alert
+
+- **Host** and **Group** suggest matches across all pages, taking the other filters into account. Pick a host for an exact match or type part of a name or IP address. Groups match the `group` label.
+- The compact table keeps the host, problem and duration visible together. On narrow screens, cards show severity, host and title first, with **Sort by** in the toolbar.
+- Changing filters clears stale counters. Reset the filters in one click or export the current page as CSV.
+
+### Investigate and silence
+
+- Open a problem to see its labels and annotations immediately. Select a label value to filter the list, open the Grafana rule or copy a link to this occurrence. Comments, activity and workflow have separate tabs.
+- Select **Silence** on an active alert, choose a duration and enter a reason. Problem Desk checks the current alert in Alertmanager and uses your Grafana permissions. The service account stays read-only. Acknowledging an alert still leaves notifications on.
+
+### Configuration and synchronization
+
+- The configuration page now groups Grafana controls for the alert source, access confirmation and organization policy.
+- Fixed a sync failure when a Grafana rule returns from `Recovering` to `Alerting` while Alertmanager keeps the original start time. Problem Desk now verifies that the same alert is still being delivered and keeps its history intact.
+
 ## 0.3.6
 
-- Operators can claim an unassigned episode or release their own. The participant directory is no longer needed. Existing owners, comments and activity are preserved when upgrading to SQLite schema 3.
-- The episode drawer shows the assignee, acknowledgement and comments by default. Workflow, activity and alert details are optional, as is the table summary.
-- Stream the Grafana runtime rules response instead of rejecting it above 16 MiB. Installations with many active alert instances synchronize, with memory bounded by the largest single rule. Accept Grafana 13.3 rule state `recovering` and stop requiring an Alertmanager delivery for recovering instances.
-- Package release artifacts with the selected release version in the plugin manifest and ZIP name.
+- Stop requiring an Alertmanager delivery for instances that are still recovering.
 
 ## 0.3.5
 
-- Operators can claim an unassigned episode or release their own. The participant directory is no longer needed. Existing owners, comments and activity are preserved when upgrading to SQLite schema 3.
-- The episode drawer shows the assignee, acknowledgement and comments by default. Workflow, activity and alert details are optional, as is the table summary.
-- Stream the Grafana runtime rules response instead of rejecting it above 16 MiB. Installations with many active alert instances synchronize, with memory bounded by the largest single rule. Accept Grafana 13.3 rule state `recovering`.
-- Package release artifacts with the selected release version in the plugin manifest and ZIP name.
+- Recognize the Grafana 13.3 rule state `recovering` during synchronization.
 
 ## 0.3.4
 
-- Operators can claim an unassigned episode or release their own. The participant directory is no longer needed. Existing owners, comments and activity are preserved when upgrading to SQLite schema 3.
-- The episode drawer shows the assignee, acknowledgement and comments by default. Workflow, activity and alert details are optional, as is the table summary.
-- Stream the Grafana runtime rules response instead of rejecting it above 16 MiB. Installations with many active alert instances synchronize, with memory bounded by the largest single rule.
-- Package release artifacts with the selected release version in the plugin manifest and ZIP name.
+- Stream Grafana runtime rules instead of rejecting responses above 16 MiB. Memory use is bounded by the largest single rule.
+- Return keyboard focus to the selected problem when the drawer closes.
 
 ## 0.3.3
 
-- Operators can claim an unassigned episode or release their own. The participant directory is no longer needed. Existing owners, comments and activity are preserved when upgrading to SQLite schema 3.
-- The episode drawer shows the assignee, acknowledgement and comments by default. Workflow, activity and alert details are optional, as is the table summary.
-- Package release artifacts with the selected release version in the plugin manifest and ZIP name.
+- Operators can claim an unassigned episode or release their own. The participant directory is no longer needed. Upgrading to SQLite schema 3 preserves owners, comments and activity.
+- Show the assignee, acknowledgement and comments by default in the episode drawer. Make the table summary optional.
 
 ## 0.3.2
 
+- Filter and sort directly from column headers. Set bounds for start time and duration, and filter by assignment status.
 - Package release artifacts with the selected release version in the plugin manifest and ZIP name.
 
 ## 0.3.1

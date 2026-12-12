@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@grafana/runtime', () => ({ getBackendSrv: vi.fn() }));
 
 import { getBackendSrv } from '@grafana/runtime';
-import { fetchPolicy, fetchWorkflow, isOwnershipConflict, normalizeListing, postClaim, postRelease, previewPolicy, savePolicy, startWorkflow, transitionWorkflow } from './api';
+import { fetchPolicy, fetchWorkflow, isOwnershipConflict, normalizeListing, postClaim, postRelease, previewPolicy, savePolicy, silenceAlert, startWorkflow, transitionWorkflow } from './api';
 
 describe('listing normalization', () => {
   it('preserves level counts in a prototype-safe dictionary', () => {
@@ -14,6 +14,64 @@ describe('listing normalization', () => {
     expect(listing.summary.byLevel.__proto__).toBe(2);
     expect(listing.summary.byLevel.constructor).toBe(3);
     expect(listing.summary.byLevel.invalid).toBe(0);
+  });
+});
+
+describe('Grafana silences', () => {
+  const alert = {
+    fingerprint: 'abc', startsAt: '2026-01-01T10:00:00.123456Z', endsAt: '2099-01-01T11:00:00Z',
+    labels: { alertname: 'disk "full"', instance: 'host.*', device: '' },
+    status: { state: 'active', silencedBy: [] },
+  };
+  const problem = normalizeListing({ problems: [{ ...alert, id: 'a', status: 'active', endsAt: '' }] }).problems[0];
+  function backend() {
+    const get = vi.fn().mockResolvedValue([alert]);
+    const post = vi.fn().mockResolvedValue({ silenceID: 'id' });
+    vi.mocked(getBackendSrv).mockReturnValue({ get, post } as unknown as ReturnType<typeof getBackendSrv>);
+    return { get, post };
+  }
+  const submit = () => silenceAlert(problem, 15, ' maintenance ', 'operator');
+
+  it('rechecks the occurrence, then sends literal equality matchers and a bounded interval', async () => {
+    const { get, post } = backend();
+    get.mockResolvedValue([{ ...alert, startsAt: '2026-01-01T11:00:00.123456000+01:00' }]);
+    const result = await submit();
+    expect(get.mock.calls[0].slice(0, 2)).toEqual(['/api/alertmanager/grafana/api/v2/alerts', { filter: 'alertname="disk \\"full\\""' }]);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body] = post.mock.calls[0];
+    expect(url).toBe('/api/alertmanager/grafana/api/v2/silences');
+    expect(body).toMatchObject({ createdBy: 'operator', comment: 'maintenance' });
+    expect(body.matchers).toEqual(Object.entries(alert.labels).map(([name, value]) => ({ name, value, isRegex: false, isEqual: true })));
+    expect(Date.parse(body.endsAt) - Date.parse(body.startsAt)).toBe(900_000);
+    expect(result).toEqual({ status: 'created', until: body.endsAt });
+  });
+
+  it('never silences stale, ambiguous, expired or already silenced instances', async () => {
+    const { get, post } = backend();
+    for (const alerts of [
+      [], [{ ...alert, fingerprint: 'other' }], [{ ...alert, startsAt: '2026-01-01T10:00:00.123457Z' }],
+      [{ ...alert, startsAt: 'bad' }], [{ ...alert, endsAt: '2000-01-01T10:00:00Z' }],
+      [{ ...alert, labels: { ...alert.labels, extra: 'new' } }],
+      [alert, { ...alert, labels: { alertname: alert.labels.alertname, instance: 'host.*', host: 'second' } }],
+    ]) {
+      get.mockResolvedValueOnce(alerts);
+      expect((await submit()).status).toBe('changed');
+    }
+    get.mockResolvedValueOnce([{ ...alert, status: { state: 'suppressed', silencedBy: ['s'] } }]);
+    expect((await submit()).status).toBe('already');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a denial from an unconfirmed write without retrying', async () => {
+    const { get, post } = backend();
+    get.mockRejectedValueOnce({ status: 403 });
+    expect((await submit()).status).toBe('forbidden');
+    expect(post).not.toHaveBeenCalled();
+    post.mockRejectedValueOnce({ status: 403 }).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({});
+    expect((await submit()).status).toBe('forbidden');
+    expect((await submit()).status).toBe('unknown');
+    expect((await submit()).status).toBe('unknown');
+    expect(post).toHaveBeenCalledTimes(3);
   });
 });
 

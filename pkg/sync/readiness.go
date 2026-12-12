@@ -168,7 +168,7 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 			}
 		}
 	}
-	deliveries := make(map[string]struct{}, len(alerts))
+	deliveries := make(deliveryIndex, len(alerts))
 	for _, alert := range alerts {
 		uid := alert.Labels["__alert_rule_uid__"]
 		if uid == "" {
@@ -180,11 +180,11 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 				labels[key] = value
 			}
 		}
-		start, err := NormalizeTimestamp(alert.StartsAt)
-		if err != nil {
-			return errors.New("invalid Alertmanager start time")
+		key := deliveryKey(uid, labels)
+		if _, exists := deliveries[key]; exists {
+			return errors.New("ambiguous Alertmanager delivery")
 		}
-		deliveries[deliveryKey(uid, start, labels)] = struct{}{}
+		deliveries[key] = alert
 	}
 	if err := s.verifyRuntimeRules(ctx, base, token, configured, deliveries); err != nil {
 		return err
@@ -197,7 +197,7 @@ func (s *Syncer) verifyReadiness(ctx context.Context, base *url.URL, token strin
 // installations it is far above the alert snapshot limit. Rules are validated
 // as they are decoded; memory depends on the largest single rule, not on the
 // response size.
-func (s *Syncer) verifyRuntimeRules(ctx context.Context, base *url.URL, token string, configured map[string]ruleConfiguration, deliveries map[string]struct{}) (err error) {
+func (s *Syncer) verifyRuntimeRules(ctx context.Context, base *url.URL, token string, configured map[string]ruleConfiguration, deliveries deliveryIndex) (err error) {
 	const path = "/api/prometheus/grafana/api/v1/rules"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(base, path), nil)
 	if err != nil {
@@ -268,7 +268,7 @@ func (s *Syncer) verifyRuntimeRules(ctx context.Context, base *url.URL, token st
 	return nil
 }
 
-func readRuntimeData(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}, groupsSeen *bool) error {
+func readRuntimeData(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries deliveryIndex, groupsSeen *bool) error {
 	if err := expectJSONDelim(decoder, '{'); err != nil {
 		return err
 	}
@@ -301,7 +301,7 @@ func readRuntimeData(decoder *json.Decoder, configured map[string]ruleConfigurat
 	return err
 }
 
-func readRuntimeGroup(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}) error {
+func readRuntimeGroup(decoder *json.Decoder, configured map[string]ruleConfiguration, seen map[string]bool, deliveries deliveryIndex) error {
 	if err := expectJSONDelim(decoder, '{'); err != nil {
 		return err
 	}
@@ -344,7 +344,7 @@ func readRuntimeGroup(decoder *json.Decoder, configured map[string]ruleConfigura
 	return nil
 }
 
-func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfiguration, seen map[string]bool, deliveries map[string]struct{}) error {
+func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfiguration, seen map[string]bool, deliveries deliveryIndex) error {
 	if strings.TrimSpace(rule.UID) == "" || rule.Paused == nil {
 		return errors.New("invalid runtime rule")
 	}
@@ -412,9 +412,8 @@ func validateRuntimeRule(rule runtimeRule, configured map[string]ruleConfigurati
 			hasFiring = true
 			continue
 		}
-		start, err := NormalizeTimestamp(instance.ActiveAt)
-		_, delivered := deliveries[deliveryKey(rule.UID, start, labels)]
-		if err != nil || !delivered {
+		alert, delivered := deliveries[deliveryKey(rule.UID, labels)]
+		if !delivered || !alert.covers(instance.ActiveAt, state == stateAlerting, evaluation) {
 			return errors.New("firing runtime alert is not present in Alertmanager")
 		}
 	}
@@ -470,11 +469,32 @@ func skipJSONValue(decoder *json.Decoder) error {
 	}
 }
 
-func deliveryKey(uid, start string, labels map[string]string) string {
+type deliveryIndex map[string]alertmanagerAlert
+
+func (alert alertmanagerAlert) covers(activeAt string, alerting bool, evaluation time.Time) bool {
+	active, err := parseTimestamp(activeAt)
+	if err != nil || active.IsZero() {
+		return false
+	}
+	start, err := parseTimestamp(alert.StartsAt)
+	if err != nil || start.IsZero() || start.After(active) {
+		return false
+	}
+	if start.Equal(active) {
+		return true
+	}
+	// Recovering → Alerting can advance activeAt without closing the delivery.
+	// An older start only counts if Alertmanager refreshed it after that transition.
+	updated, updateErr := parseTimestamp(alert.UpdatedAt)
+	end, endErr := parseTimestamp(alert.EndsAt)
+	return alerting && updateErr == nil && endErr == nil && !updated.Before(active) && end.After(updated) && end.After(evaluation)
+}
+
+func deliveryKey(uid string, labels map[string]string) string {
 	// JSON encoding of strings and string maps cannot fail and sorts map keys.
 	key, _ := json.Marshal(struct {
-		UID, Start string
-		Labels     map[string]string
-	}{uid, start, labels})
+		UID    string
+		Labels map[string]string
+	}{uid, labels})
 	return string(key)
 }

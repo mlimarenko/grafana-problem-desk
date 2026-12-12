@@ -116,17 +116,18 @@ export function WorkflowSection({ problem, policy, canWrite, onChanged }: Props)
     ? `${m.workflow.title}: ${workflow?.name[language] ?? m.summary.retired(status.workflowId)} · ${state?.name[language] ?? m.summary.retired(status.stateId)}`
     : m.workflow.title;
 
-  if (!status && !error && !loadError) return null;
-  if (status && !status.tracked && (!canWrite || !status.availableWorkflows.some((item) => roleAllows(actorRole, item.minimumRole)))) return null;
-  return <div className={styles.wrapper}>
+  if (!status && !error && !loadError) return <p role="status">{m.common.loading}</p>;
+  if (status && !status.tracked && (!canWrite || !status.availableWorkflows.some((item) => roleAllows(actorRole, item.minimumRole)))) {
+    return <p>{m.workflow.none}</p>;
+  }
+  return <div>
     {error && <Alert severity="error" title={m.workflow[error]}>{missing.length > 0 && <span>{m.workflow.missing}: {missing.map(gateLabel).join(', ')}</span>}</Alert>}
     {loadError && <Alert severity="error" title={m.workflow.error}><Button variant="secondary" size="sm" onClick={() => setAttempt((value) => value + 1)}>{m.common.retry}</Button></Alert>}
     {status?.tracked && status.retired && <Alert title={m.workflow.retired} severity="warning" />}
     {status?.tracked && status.sourceConflict && <Alert title={m.workflow.conflict} severity="warning" />}
     {status && (status.tracked && (!canWrite || status.edges.length === 0) ? <strong>{summary}</strong> :
-    <details key={status.tracked ? 'tracked' : 'available'} open={status.tracked || undefined}>
-      <summary>{summary}</summary>
       <div className={styles.actions}>
+        {status.tracked && <strong>{summary}</strong>}
         {!status.tracked && (status.availableWorkflows.length === 1
           ? <strong>{status.availableWorkflows[0].name[language]}</strong>
           : <Field label={m.workflow.select}><Select aria-label={m.workflow.select} value={choice} placeholder={m.workflow.choose}
@@ -149,15 +150,13 @@ export function WorkflowSection({ problem, policy, canWrite, onChanged }: Props)
             {!roleAllows(actorRole, edge.requiredRole) && !edge.missing.includes('role') && <span> {m.workflow.adminRequired}</span>}
           </div>;
         })}
-      </div>
-    </details>)}
+      </div>)}
   </div>;
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  wrapper: css({ summary: { cursor: 'pointer', fontWeight: theme.typography.fontWeightMedium } }),
   actions: css({
-    display: 'grid', gap: theme.spacing(1), marginTop: theme.spacing(1), overflowWrap: 'anywhere',
+    display: 'grid', gap: theme.spacing(1), overflowWrap: 'anywhere',
     '& > button': { justifySelf: 'start' }, '& > fieldset, & > p': { margin: 0 },
   }),
 });

@@ -54,6 +54,11 @@ export function formatDateTime(value: string, language: Language, timeZone: Time
   }).format(date);
 }
 
+export function tableDate(value: string, mode: TimeZoneMode): string {
+  const date = toDateTimeLocalValue(value, mode);
+  return date ? `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)} ${date.slice(11)}` : '';
+}
+
 export function formatRelativeTime(value: string, now: number, language: Language): string {
   if (!value) {
     return '';

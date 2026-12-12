@@ -16,9 +16,9 @@ The Recent and History windows are chosen above the list with bounded start and 
 
 ## Filters
 
-Use the filter icon in a column header to narrow the list. The Problem column filters by title and by host; Started and Duration accept one or two bounds. The Owner column filters by exact owner or by whether an owner is assigned. The Status filter is available in Recent and History; Problems always shows active episodes.
+Type in **Group** or **Host** to narrow the suggestions. Each list searches across all pages in the current view, taking the other filters into account. If there are more than 100 matches, type more characters. Group matches the `group` label exactly. Select a host from the list or click its name in the table for an exact match. Choose the typed fragment instead to search by part of a name or address.
 
-**Filters** contains workflow, workflow state, exact labels, and filters for hidden columns. The search field searches fingerprints, labels and annotations. To filter on the source severity, use its exact `severity` label.
+**Search** looks through fingerprints, labels and annotations as you type. Open **More filters** for workflows, workflow states or an exact label value. Column menus filter by title, start time, duration, severity, owner and acknowledgement. Recent and History also offer a status filter. On narrow screens, use **More filters** for column filters and **Sort by** in the toolbar to change the order.
 
 Changing a filter, a window or the sort order returns the list to its first page. The address bar keeps the selected episode, so a link opens the same inspector for another member of the organization.
 
@@ -42,21 +42,22 @@ Select any heading to sort by that column; select it again to reverse the order.
 
 ## Episode details
 
-Select the problem title in the table. The drawer shows the host, status, description and comments.
+Open a row to see the host, severity, status, start time, duration, labels and annotations. Select a label value to filter the list. **Alert rule** opens the source rule when available. Copy the link to share this occurrence.
 
 - Select **Assign to me** to claim an unassigned episode. **Release** clears only your own assignment.
 - **Acknowledge** records that you have seen the problem. Notifications continue. Select **Undo** next to the acknowledgement to remove it.
-- Write a comment and select **Send**. Comments appear newest first.
-
-In **More**, you can open the **Alert rule**, copy the link and turn on extra sections:
-
-- **Workflow** shows the steps allowed by the organization policy
-- **Activity log** adds acknowledgements, assignments and workflow steps to the comments
-- **Alert details** shows severity, times, ID, labels and annotations
+- In **Comments**, write a comment and select **Send**. Comments appear newest first.
+- **Activity log** includes comments, acknowledgements, assignments and workflow steps. **Workflow** shows the actions allowed by the organization policy.
 
 Your browser remembers the display options. They do not change any records. **Export page CSV** exports the current filtered page and escapes values that might be interpreted as spreadsheet formulas.
 
 A recovered episode keeps its discussion and activity. A later occurrence of the same alert is a separate episode with its own discussion and acknowledgement. There are no bulk actions; change one episode at a time.
+
+## Silence notifications
+
+Editors and Admins with Grafana's `alert.silences:create` permission can select **Silence** on an active episode. Choose a duration, enter a reason, check the labels and select **Create silence**. Problem Desk checks the current Alertmanager occurrence before submitting. If the alert has changed or more than one alert matches, refresh the list and check the labels again.
+
+At creation, the current alert must have the same set of labels and values as the episode. Once created, the silence also covers repeat alerts and future alerts with extra labels if all the listed values match. The rule keeps running and the episode stays visible. Use **View silences** to check or expire the silence in Grafana. If Grafana does not confirm creation, check there before trying again.
 
 ## Policy and administrators
 
@@ -78,6 +79,6 @@ Use **View** to choose the interface language and local time or UTC. The initial
 
 ## Boundaries
 
-Acknowledgement is a collaboration record, not a Grafana Alerting silence. It does not resolve the alert, stop rule evaluation or mute notifications; manage rules, routing and silences in Grafana Alerting. A workflow transition is an operator record with the same boundary: completion does not resolve, suppress or hide an active source episode.
+Acknowledgement and workflow completion do not resolve alerts, hide active episodes or mute notifications.
 
 Episodes, comments and activity records cannot be deleted from the plugin. Problem Desk does not evaluate alert rules and does not import pending or earlier alerts.

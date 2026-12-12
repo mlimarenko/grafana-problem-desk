@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import type { AppPluginMeta, GrafanaTheme2, PluginConfigPageProps } from '@grafana/data';
 import { getBackendSrv } from '@grafana/runtime';
-import { Alert, Button, Field, Input, SecretInput, Select, useStyles2 } from '@grafana/ui';
+import { Alert, Button, Checkbox, Field, Input, SecretInput, Select, Stack, Text, useStyles2 } from '@grafana/ui';
 import { classifyError, pluginId, type Options } from '../model';
 import { errorText, I18nProvider, useI18n, type Language } from '../i18n';
 import { PolicyEditor } from '../components/PolicyEditor';
@@ -63,91 +63,94 @@ function ConfigPage({ plugin }: PluginConfigPageProps<AppPluginMeta<Options>>) {
 
   return (
     <main className={styles.page}>
-      <header className={styles.header}>
-        <div>
-          <h2 className={styles.title}>{m.config.title}</h2>
-        </div>
-        <Select
-          aria-label={m.app.language}
-          width={13}
-          value={language}
-          options={[
-            { label: 'English', value: 'en' },
-            { label: 'Русский', value: 'ru' },
-          ]}
-          onChange={(option) => option.value && setLanguage(option.value as Language)}
-        />
-      </header>
+      <Stack direction="column" gap={2}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" wrap gap={2}>
+          <Text element="h2">{m.config.title}</Text>
+          <Select
+            aria-label={m.app.language}
+            width={13}
+            value={language}
+            options={[
+              { label: 'English', value: 'en' },
+              { label: 'Русский', value: 'ru' },
+            ]}
+            onChange={(option) => option.value && setLanguage(option.value as Language)}
+          />
+        </Stack>
 
-      <Alert title={m.config.warningTitle} severity="warning">
-        {m.config.warningBody}
-      </Alert>
+        <Alert title={m.config.warningTitle} severity="warning">
+          {m.config.warningBody}
+        </Alert>
 
-      <form className={styles.form} onSubmit={save}>
-        <section className={styles.section} aria-labelledby="config-source-heading">
-          <h3 id="config-source-heading" className={styles.sectionTitle}>
-            {m.config.sourceSection}
-          </h3>
-          <Field label={m.config.grafanaUrl} description={m.config.grafanaUrlHelp}>
-            <Input
-              id="source-url"
-              aria-label={m.config.grafanaUrl}
-              type="url"
-              required
-              value={url}
-              onChange={(event) => setURL(event.currentTarget.value)}
-            />
-          </Field>
-          <Field label={m.config.token} description={m.config.tokenHelp}>
-            <SecretInput
-              id="source-token"
-              aria-label={m.config.token}
-              value={token}
-              isConfigured={configured}
-              placeholder={m.config.tokenPlaceholder}
-              onChange={(event) => setToken(event.currentTarget.value)}
-              onReset={() => {
-                setConfigured(false);
-                setToken('');
-              }}
-            />
-          </Field>
-          {configured && <p className={styles.configured}>{m.config.tokenConfigured}</p>}
-          <Field label={m.config.interval} description={m.config.intervalHelp}>
-            <Input
-              id="source-interval"
-              aria-label={m.config.interval}
-              type="number"
-              min={10}
-              max={3600}
-              required
-              value={interval}
-              onChange={(event) => setInterval(Number(event.currentTarget.value))}
-            />
-          </Field>
-        </section>
+        <form onSubmit={save}>
+          <Stack direction="column" gap={2}>
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>{m.config.sourceSection}</h3>
+              <Stack direction="column" gap={2}>
+                <Field label={m.config.grafanaUrl} description={m.config.grafanaUrlHelp}>
+                  <Input
+                    id="source-url"
+                    aria-label={m.config.grafanaUrl}
+                    type="url"
+                    required
+                    value={url}
+                    onChange={(event) => setURL(event.currentTarget.value)}
+                  />
+                </Field>
+                <Field label={m.config.token} description={m.config.tokenHelp}>
+                  <SecretInput
+                    id="source-token"
+                    aria-label={m.config.token}
+                    value={token}
+                    isConfigured={configured}
+                    placeholder={m.config.tokenPlaceholder}
+                    onChange={(event) => setToken(event.currentTarget.value)}
+                    onReset={() => {
+                      setConfigured(false);
+                      setToken('');
+                    }}
+                  />
+                </Field>
+                {configured && <Text color="success">{m.config.tokenConfigured}</Text>}
+                <Field label={m.config.interval} description={m.config.intervalHelp}>
+                  <Input
+                    id="source-interval"
+                    aria-label={m.config.interval}
+                    type="number"
+                    min={10}
+                    max={3600}
+                    required
+                    value={interval}
+                    onChange={(event) => setInterval(Number(event.currentTarget.value))}
+                  />
+                </Field>
+              </Stack>
+            </section>
 
-        <section className={styles.section} aria-labelledby="config-scope-heading">
-          <h3 id="config-scope-heading" className={styles.sectionTitle}>
-            {m.config.confirm}
-          </h3>
-          <label className={styles.checkbox}>
-            <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.currentTarget.checked)} />
-            <span>{m.config.confirmLabel}</span>
-          </label>
-        </section>
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>{m.config.confirm}</h3>
+              <Checkbox
+                label={m.config.confirmLabel}
+                checked={accepted}
+                onChange={(event) => setAccepted(event.currentTarget.checked)}
+              />
+            </section>
 
-        {error && (
-          <Alert title={m.config.errorTitle} severity="error">
-            {error}
-          </Alert>
-        )}
+            {error && (
+              <Alert title={m.config.errorTitle} severity="error">
+                {error}
+              </Alert>
+            )}
 
-        <Button type="submit" disabled={busy || !canSave}>
-          {busy ? m.config.saving : m.config.save}
-        </Button>
-      </form>
-      <PolicyEditor />
+            <Stack direction="row">
+              <Button type="submit" disabled={busy || !canSave}>
+                {busy ? m.config.saving : m.config.save}
+              </Button>
+            </Stack>
+          </Stack>
+        </form>
+        <PolicyEditor />
+      </Stack>
     </main>
   );
 }
@@ -159,23 +162,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
     max-width: 880px;
     padding: ${theme.spacing(2.5)};
   `,
-  header: css`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: ${theme.spacing(2)};
-    flex-wrap: wrap;
-    margin-bottom: ${theme.spacing(2)};
-  `,
-  title: css`
-    margin: 0;
-  `,
-  form: css`
-    display: flex;
-    flex-direction: column;
-    gap: ${theme.spacing(2)};
-    margin-top: ${theme.spacing(2)};
-  `,
   section: css`
     padding: ${theme.spacing(2)};
     border: 1px solid ${theme.colors.border.weak};
@@ -185,16 +171,5 @@ const getStyles = (theme: GrafanaTheme2) => ({
   sectionTitle: css`
     margin: 0 0 ${theme.spacing(1.5)};
     font-size: ${theme.typography.h5.fontSize};
-  `,
-  configured: css`
-    margin-top: -${theme.spacing(1)};
-    color: ${theme.colors.success.text};
-    font-size: ${theme.typography.bodySmall.fontSize};
-  `,
-  checkbox: css`
-    display: flex;
-    align-items: flex-start;
-    gap: ${theme.spacing(1)};
-    cursor: pointer;
   `,
 });

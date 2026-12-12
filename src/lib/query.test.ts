@@ -44,18 +44,35 @@ describe('workspace query', () => {
     expect(restored).toEqual(query);
   });
 
+  it('rejects shared filters that exceed the backend byte limits', () => {
+    const query = parseQuery(`?host=${'я'.repeat(129)}&hostExact=1&group=${'я'.repeat(128)}&search=${'界'.repeat(342)}`);
+    expect(query).toMatchObject({ host: '', hostExact: false, group: 'я'.repeat(128), search: '' });
+  });
+
   it('preserves column filters and zero bounds through the URL and request', () => {
     const state = parseQuery('?view=history&title=Печать&host=host-a&startedFrom=2026-11-10T12:00:00Z&minDuration=0&maxDuration=600&offset=25');
     expect(parseQuery(queryString(state))).toEqual(state);
     expect(buildProblemsRequest(state, new Date('2026-11-10T13:00:00Z'))).toMatchObject({
       title: 'Печать', host: 'host-a', startedFrom: '2026-11-10T12:00:00Z', minDuration: '0', maxDuration: '600',
     });
-    expect(activeFilterCount(state)).toBe(3);
+    expect(activeFilterCount(state)).toBe(4);
     expect(columnFilterActive('name', { ...state, ...clearColumnFilter('name') })).toBe(false);
     const reset = resetFilters(state);
     expect(activeFilterCount(reset)).toBe(0);
     expect(buildProblemsRequest(reset, new Date())).not.toHaveProperty('minDuration');
     expect(mergedQueryString('?minDuration=0&startedFrom=abc&other=1', reset)).toBe('other=1&view=history');
+  });
+
+  it('distinguishes a selected host from a substring and combines group with independent label filters', () => {
+    const state = parseQuery('?host=Роутер+1&hostExact=1&group=Каналы&labelKey=site&labelValue=Запад&sort=host');
+    expect(activeFilterCount(state)).toBe(3);
+    expect(parseQuery(queryString(state))).toEqual(state);
+    expect(buildProblemsRequest(state, new Date())).toMatchObject({
+      host: 'Роутер 1', hostExact: '1', group: 'Каналы', labelKey: 'site', labelValue: 'Запад', sort: 'host',
+    });
+    expect(mergedQueryString('?host=a&hostExact=1&group=b&orgId=2', resetFilters(state))).toBe('orgId=2&sort=host');
+    expect(parseQuery('?hostExact=1').hostExact).toBe(false);
+    expect(buildProblemsRequest(parseQuery('?host=роут'), new Date())).not.toHaveProperty('hostExact');
   });
 
   it('sorts every visible column through the server query and returns to page one', () => {

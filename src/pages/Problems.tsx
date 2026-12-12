@@ -5,6 +5,8 @@ import { config, locationService, PluginPage } from '@grafana/runtime';
 import {
   Alert,
   Button,
+  Combobox,
+  EmptyState,
   Field,
   Icon,
   Input,
@@ -13,14 +15,18 @@ import {
   RadioButtonGroup,
   Select,
   Spinner,
+  Stack,
   Tab,
   TabsBar,
+  Toggletip,
   useStyles2,
 } from '@grafana/ui';
 import { DetailDrawer, type BusyAction } from '../components/DetailDrawer';
 import { resolveDrawerReturnTarget } from '../lib/drawerFocus';
-import { ProblemColumnFilter, type ColumnFilterProps } from '../components/ProblemColumnFilter';
+import { columnLabels, ProblemColumnFilter, type ColumnFilterProps } from '../components/ProblemColumnFilter';
+import { problemControls } from '../components/problemControls';
 import { ProblemTable } from '../components/ProblemTable';
+import { ProblemVariable } from '../components/ProblemVariable';
 import { ViewOptions } from '../components/ViewOptions';
 import { errorText, I18nProvider, useI18n, type Language } from '../i18n';
 import { dateTimeLocalToISO, toDateTimeLocalValue, type TimeZoneMode } from '../i18n/format';
@@ -41,11 +47,12 @@ import {
 import { toCSV, downloadCSV } from '../lib/csv';
 import { resolveDeepLink, type DeepLinkError } from '../lib/deeplink';
 import { useViewPreferences } from '../lib/preferences';
-import { correctedOffset, submitCommentDraft, validLabelFilter } from '../lib/workspace';
+import { correctedOffset, navigateTabs, submitCommentDraft, validLabelFilter } from '../lib/workspace';
 import {
   activeFilterCount,
   clearDeepLink,
   closeProblem,
+  fitsFilter,
   hasDeepLink,
   mergedQueryString,
   pageCount,
@@ -54,6 +61,7 @@ import {
   rangeWindow,
   resetFilters,
   selectProblem,
+  sortByColumn,
   validateCustomRange,
   toggleSort,
   withView,
@@ -66,6 +74,7 @@ import {
   elapsedMs,
   problemColumns,
   problemTitle,
+  targetName,
   levelDisplay,
   compareLevels,
   type Detail,
@@ -104,7 +113,7 @@ function Workspace() {
     formatDuration,
   } = useI18n();
   const preferences = useViewPreferences();
-  const showSummary = preferences.visible.has('summary');
+  const { showSummary } = preferences;
   const role = config.bootData.user.orgRole;
   const canWrite = role === 'Editor' || role === 'Admin';
   const canSync = role === 'Admin';
@@ -183,9 +192,9 @@ function Workspace() {
     const changed = lastListKey.current !== listKey;
     lastListKey.current = listKey;
     if (changed) {
+      setListing(undefined);
       setListLoading(true);
       setRefreshing(false);
-      setListing(undefined);
       setListError(undefined);
     } else {
       setRefreshing(true);
@@ -296,27 +305,41 @@ function Workspace() {
   const draft = selectedId ? drafts[selectedId] ?? '' : '';
 
   const [searchDraft, setSearchDraft] = useState(query.search);
+  const searchValid = fitsFilter(searchDraft.trim(), 1024);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [showSort, setShowSort] = useState(false);
   const [labelKeyDraft, setLabelKeyDraft] = useState(query.labelKey);
   const [labelValueDraft, setLabelValueDraft] = useState(query.labelValue);
   const [customOpen, setCustomOpen] = useState(query.range === 'custom');
-  const [rangeFromDraft, setRangeFromDraft] = useState(toDateTimeLocalValue(query.from));
-  const [rangeToDraft, setRangeToDraft] = useState(toDateTimeLocalValue(query.to));
+  const [rangeFromDraft, setRangeFromDraft] = useState(toDateTimeLocalValue(query.from, timeZone));
+  const [rangeToDraft, setRangeToDraft] = useState(toDateTimeLocalValue(query.to, timeZone));
   const [filterError, setFilterError] = useState('');
   const [rangeError, setRangeError] = useState('');
 
   useEffect(() => {
     setSearchDraft(query.search);
+  }, [query.search]);
+
+  useEffect(() => {
+    const search = searchDraft.trim();
+    if (!searchValid || search === query.search || query.problem) return;
+    const timer = window.setTimeout(() => {
+      navigate({ ...queryRef.current, search, offset: 0 }, true);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [navigate, query.problem, query.search, searchDraft, searchValid]);
+
+  useEffect(() => {
     setLabelKeyDraft(query.labelKey);
     setLabelValueDraft(query.labelValue);
-  }, [query.search, query.labelKey, query.labelValue]);
+  }, [query.labelKey, query.labelValue]);
 
   useEffect(() => {
     setCustomOpen(query.range === 'custom');
-    setRangeFromDraft(toDateTimeLocalValue(query.from));
-    setRangeToDraft(toDateTimeLocalValue(query.to));
+    setRangeFromDraft(toDateTimeLocalValue(query.from, timeZone));
+    setRangeToDraft(toDateTimeLocalValue(query.to, timeZone));
     setRangeError('');
-  }, [query.range, query.from, query.to, query.view]);
+  }, [query.range, query.from, query.to, query.view, timeZone]);
 
   const [resolveState, setResolveState] = useState<ResolveState>({ status: 'idle' });
   const [resolveAttempt, setResolveAttempt] = useState(0);
@@ -396,7 +419,22 @@ function Workspace() {
   }
 
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
+  const drawerHistoryKey = useRef<string | undefined>(undefined);
   const tableCardRef = useRef<HTMLElement | null>(null);
+  const previousEpisode = useRef(selectedId);
+
+  useEffect(() => {
+    const closingId = previousEpisode.current;
+    previousEpisode.current = selectedId;
+    if (!closingId || selectedId) return;
+    const opener = drawerOpenerRef.current;
+    drawerOpenerRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      const target = resolveDrawerReturnTarget(opener, closingId, tableCardRef.current);
+      (target ?? tableCardRef.current)?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedId]);
 
   function openProblem(problem: Problem) {
     if (problem.id === selectedId) {
@@ -405,11 +443,12 @@ function Workspace() {
     if (!confirmDiscard()) {
       return;
     }
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      drawerOpenerRef.current = document.activeElement;
-    }
+    const active = document.activeElement;
+    drawerOpenerRef.current = active instanceof HTMLElement && active.dataset.problemTrigger === problem.id ? active : null;
     setActionError(undefined);
     navigate(selectProblem(queryRef.current, problem.id));
+    const history = locationService.getHistory();
+    drawerHistoryKey.current = history.action === 'PUSH' ? history.location.key : undefined;
   }
 
   function confirmDiscard(): boolean {
@@ -437,19 +476,18 @@ function Workspace() {
     });
   }
 
-  function closeDrawer() {
+  function closeDrawer(filter?: Partial<WorkspaceQuery>) {
     if (!confirmDiscard()) {
       return;
     }
-    const closingId = selectedId;
-    const opener = drawerOpenerRef.current;
-    drawerOpenerRef.current = null;
+    if (filter) drawerOpenerRef.current = tableCardRef.current;
     setActionError(undefined);
-    navigate(closeProblem(queryRef.current), true);
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(() => {
-        resolveDrawerReturnTarget(opener, closingId, tableCardRef.current)?.focus();
-      });
+    const history = locationService.getHistory();
+    if (!filter && drawerHistoryKey.current && history.location.key === drawerHistoryKey.current) {
+      history.goBack();
+    } else {
+      const next = closeProblem(queryRef.current);
+      navigate(filter ? { ...next, ...filter, offset: 0 } : next, !filter);
     }
   }
 
@@ -564,9 +602,7 @@ function Workspace() {
     const key = labelKeyDraft;
     const value = labelValueDraft;
     if (!validLabelFilter(key, value)) {
-      setFilterError(!key && value ? m.filters.labelPairError : language === 'ru'
-        ? 'Метка не должна превышать 256 байт, значение — 1024 байта.'
-        : 'Label must be at most 256 bytes and value at most 1024 bytes.');
+      setFilterError(!key && value ? m.filters.labelPairError : m.filters.textTooLong);
       return;
     }
     setFilterError('');
@@ -611,8 +647,8 @@ function Workspace() {
   }
 
   function applyCustomRange() {
-    const from = dateTimeLocalToISO(rangeFromDraft);
-    const to = dateTimeLocalToISO(rangeToDraft);
+    const from = dateTimeLocalToISO(rangeFromDraft, timeZone);
+    const to = dateTimeLocalToISO(rangeToDraft, timeZone);
     if (!from || !to) {
       setRangeError(m.range.invalidDate);
       return;
@@ -650,6 +686,8 @@ function Workspace() {
     }
     const headers = [
       m.table.severity,
+      m.filters.host,
+      m.filters.group,
       m.table.problem,
       m.table.status,
       m.table.started,
@@ -659,12 +697,14 @@ function Workspace() {
     ];
     const rows = listing.problems.map((problem) => [
       severityLabel(problem),
+      targetName(problem),
+      problem.labels.group ?? '',
       problemTitle(problem) || m.table.untitled,
       problem.status === 'active' ? m.status.active : m.status.recovered,
       formatDate(problem.startsAt),
       (() => {
         const duration = elapsedMs(problem, Date.now());
-        return duration === undefined ? '—' : formatDuration(duration);
+        return duration === undefined ? '' : formatDuration(duration);
       })(),
       problem.assignee || m.filters.unassigned,
       problem.acknowledgedBy ? m.ack.acknowledgedBy(problem.acknowledgedBy) : m.ack.notAcknowledged,
@@ -726,6 +766,11 @@ function Workspace() {
   const empty = listing && listing.total === 0 && !listLoading;
 
   const columns = policy?.doc.views.columns ?? problemColumns;
+  const labels = columnLabels(m);
+  const sortOptions = problemColumns.filter((column) => column !== 'status' || query.view !== 'problems')
+    .map((column) => ({ value: sortByColumn[column], label: labels[column] }));
+  sortOptions.splice(1, 0, { value: 'host', label: m.filters.host });
+  if (query.view !== 'problems') sortOptions.push({ value: 'recovered', label: m.drawer.facts.recovered });
   const columnFilters: ColumnFilterProps = {
     query,
     levels: listing?.levels ?? policy?.doc.levels ?? [],
@@ -739,11 +784,12 @@ function Workspace() {
         {refreshing ? m.common.refreshing : m.app.refresh}
       </Button>
       {canSync && (
-        <Button size="sm" variant="secondary" fill="text" icon="cloud-upload" disabled={syncing} onClick={() => void sync()}>
-          {syncing ? m.app.syncing : m.app.syncSource}
+        <Button size="sm" variant="secondary" fill="text" icon="cloud-download" disabled={syncing} onClick={() => void sync()}
+          aria-label={syncing ? m.app.syncing : m.app.syncSource} title={m.app.syncSource}>
+          <span className={styles.adminLabel}>{syncing ? m.app.syncing : m.app.syncSource}</span>
         </Button>
       )}
-      <ViewOptions scope="list" preferences={preferences}>
+      <ViewOptions preferences={preferences}>
         <Field label={m.app.language}>
           <RadioButtonGroup<Language>
             options={[{ label: 'English', value: 'en' }, { label: 'Русский', value: 'ru' }]}
@@ -757,9 +803,10 @@ function Workspace() {
           />
         </Field>
       </ViewOptions>
-      <LinkButton size="sm" variant="secondary" fill="text" icon="cog" href={`${config.appSubUrl}/plugins/${pluginId}?page=configuration`}>
-        {m.app.configuration}
-      </LinkButton>
+      {canSync && <LinkButton size="sm" variant="secondary" fill="text" icon="cog" href={`${config.appSubUrl}/plugins/${pluginId}?page=configuration`}
+        aria-label={m.app.configuration} title={m.app.configuration}>
+        <span className={styles.adminLabel}>{m.app.configuration}</span>
+      </LinkButton>}
     </div>
   );
 
@@ -767,36 +814,44 @@ function Workspace() {
     <PluginPage actions={headerActions} subTitle={false}>
       <div className={styles.page}>
 
-      <TabsBar className={styles.tabs} aria-label={m.tabs.label}>
+      <div className={styles.tabs}>
+      <TabsBar aria-label={m.tabs.label} onKeyDown={navigateTabs}>
         <Tab
           label={m.tabs.problems}
           active={query.view === 'problems'}
+          counter={query.view === 'problems' ? listing?.total : undefined}
           tooltip={m.tabs.problemsHint}
           onChangeTab={() => changeView('problems')}
         />
         <Tab
           label={m.tabs.recent}
           active={query.view === 'recent'}
+          counter={query.view === 'recent' ? listing?.total : undefined}
           tooltip={m.tabs.recentHint}
           onChangeTab={() => changeView('recent')}
         />
         <Tab
           label={m.tabs.history}
           active={query.view === 'history'}
+          counter={query.view === 'history' ? listing?.total : undefined}
           tooltip={m.tabs.historyHint}
           onChangeTab={() => changeView('history')}
         />
       </TabsBar>
+      <div className={styles.meta} role="status">
+        {listLoading ? m.common.loading : refreshing ? m.common.refreshing : listing && !listing.source.error &&
+          (listing.source.lastSuccess ? m.source.lastSuccess(formatDate(listing.source.lastSuccess)) : m.source.never)}
+      </div>
+      </div>
 
       {listing && showSummary && <section className={styles.stats} aria-label={m.view.summary}>
         {[
-          { label: m.summary.matchingLabel, value: listing ? total : '—', tone: '' },
-          { label: m.summary.active, value: listing ? summary.active : '—', tone: 'critical' },
-          { label: m.summary.recovered, value: listing ? summary.recovered : '—', tone: 'success' },
+          { label: m.summary.active, value: summary.active, tone: 'critical' },
+          { label: m.summary.recovered, value: summary.recovered, tone: 'success' },
           ...levelStats,
-          { label: m.summary.acknowledged, value: listing ? summary.acknowledged : '—', tone: 'success' },
-          { label: m.summary.unacknowledged, value: listing ? summary.unacknowledged : '—', tone: '' },
-          { label: m.summary.unassigned, value: listing ? summary.unassigned : '—', tone: '' },
+          { label: m.summary.acknowledged, value: summary.acknowledged, tone: 'success' },
+          { label: m.summary.unacknowledged, value: summary.unacknowledged, tone: '' },
+          { label: m.summary.unassigned, value: summary.unassigned, tone: '' },
         ].filter((stat, index) => index === 0 || stat.value !== 0).map((stat, index) => (
           <div className={styles.stat} key={`${index}:${stat.label}`}>
             <span className={styles.statLabel}>{stat.label}</span>
@@ -831,11 +886,14 @@ function Workspace() {
       )}
       {listing?.source.error && (
         <Alert title={m.source.staleTitle} severity="warning">
-          {m.source.staleBody}
+          {listing.source.lastSuccess ? m.source.staleBody(formatDate(listing.source.lastSuccess)) : m.source.never}
+          {canSync && <Button size="sm" variant="secondary" fill="text" disabled={syncing} onClick={() => void sync()}>
+            {syncing ? m.app.syncing : m.common.retry}
+          </Button>}
         </Alert>
       )}
 
-      <section ref={tableCardRef} className={styles.tableCard} aria-label={m.table.caption} aria-busy={listLoading || refreshing}>
+      <section ref={tableCardRef} tabIndex={-1} className={styles.tableCard} aria-label={m.table.caption} aria-busy={listLoading || refreshing}>
 
         {query.view !== 'problems' && (
           <div className={styles.rangeRow}>
@@ -876,37 +934,82 @@ function Workspace() {
         )}
 
         <div className={styles.tableToolbar}>
+          <ProblemVariable target={{ field: 'group' }} query={query} className={styles.group} value={query.group}
+            onChange={(group) => applySingleFilter({ group })} />
+          <ProblemVariable target={{ field: 'host' }} query={query} className={styles.host} value={query.host}
+            onChange={(host, hostExact) => applySingleFilter({ host, hostExact })} />
           <form className={styles.search} role="search" onSubmit={(event) => {
             event.preventDefault();
-            applySingleFilter({ search: searchDraft.trim() });
+            if (searchValid && query.search !== searchDraft.trim()) applySingleFilter({ search: searchDraft.trim() });
           }}>
-            <Input
-              type="search"
-              prefix={<Icon name="search" />}
-              aria-label={m.filters.search}
-              placeholder={m.filters.searchPlaceholder}
-              value={searchDraft}
-              maxLength={512}
-              onChange={(event) => setSearchDraft(event.currentTarget.value)}
-            />
-            <Button type="submit" variant="secondary">{m.filters.search}</Button>
+            <Field label={m.filters.search} invalid={!searchValid} error={!searchValid ? m.filters.textTooLong : undefined}>
+              <Input
+                type="search"
+                prefix={<Icon name="search" />}
+                aria-label={m.filters.search}
+                placeholder={m.filters.searchPlaceholder}
+                value={searchDraft}
+                maxLength={512}
+                onChange={(event) => setSearchDraft(event.currentTarget.value)}
+              />
+            </Field>
           </form>
-          <Button type="button" variant="secondary" icon="filter" aria-expanded={showAdvancedFilters} aria-controls="problem-desk-advanced-filters"
-            onClick={() => setShowAdvancedFilters((show) => !show)}>
-            {m.filters.more}
-          </Button>
-          {activeFilters > 0 && (
-            <Button type="button" variant="secondary" fill="text" icon="times" title={m.filters.activeCount(activeFilters)} onClick={resetAllFilters}>
-              {m.filters.reset} ({activeFilters})
+          <span className={styles.filterActions}>
+            <span className={styles.toolbarSort}>
+              <Toggletip placement="bottom-end" show={showSort}
+                onOpen={() => setShowSort(true)} onClose={() => setShowSort(false)}
+                content={
+                  <Stack direction="column" gap={1}>
+                    <Combobox aria-label={m.filters.sortBy} options={sortOptions} value={query.sort}
+                      onChange={({ value }) => { columnFilters.onSort(value); setShowSort(false); }} />
+                    <Button type="button" variant="secondary" icon={query.order === 'asc' ? 'arrow-up' : 'arrow-down'}
+                      aria-label={m.filters.reverse} title={m.filters.reverse}
+                      onClick={() => { columnFilters.onSort(query.sort); setShowSort(false); }}>
+                      {m.filters.reverse}
+                    </Button>
+                  </Stack>
+                }>
+                <Button type="button" variant="secondary" icon="sort-amount-down" aria-expanded={showSort}>
+                  {m.filters.sortBy}
+                </Button>
+              </Toggletip>
+            </span>
+            <Button type="button" variant="secondary" icon="filter" aria-expanded={showAdvancedFilters} aria-controls={showAdvancedFilters ? 'problem-desk-advanced-filters' : undefined}
+              onClick={() => setShowAdvancedFilters((show) => !show)}>
+              {m.filters.more}
             </Button>
-          )}
-          <Button className={styles.export} type="button" variant="secondary" icon="download-alt"
-            disabled={!listing?.problems.length} onClick={exportPage}>
-            {m.csv.exportPage}
-          </Button>
+            {activeFilters > 0 && (
+              <Button type="button" variant="secondary" fill="text" icon="times" aria-label={`${m.filters.reset} (${activeFilters})`}
+                title={m.filters.activeCount(activeFilters)} onClick={resetAllFilters}>
+                {m.common.reset} ({activeFilters})
+              </Button>
+            )}
+            <Button type="button" variant="secondary" fill="text" icon="download-alt" aria-label={m.csv.exportPage} title={m.csv.exportPage}
+              disabled={listLoading || !listing?.problems.length} onClick={exportPage}>
+              CSV
+            </Button>
+          </span>
         </div>
+        {query.labelKeyPresent && (
+          <div className={styles.applied}>
+            <Button size="sm" icon="times" variant="secondary" title={m.common.clear}
+              onClick={() => applySingleFilter({ labelKey: '', labelValue: '', labelKeyPresent: false, labelValuePresent: false })}>
+              <span className={styles.labelText}>{query.labelKey} = {query.labelValue}</span>
+            </Button>
+          </div>
+        )}
         {showAdvancedFilters && (
           <div className={styles.advanced} id="problem-desk-advanced-filters">
+            <form onSubmit={applyLabels} className={styles.filterRow}>
+              <Field label={m.filters.labelKey} className={styles.field}>
+                <Combobox<string> aria-label={m.filters.labelKey} placeholder={m.filters.labelKeyPlaceholder}
+                  options={labelOptions} value={labelKeyDraft || null} isClearable createCustomValue customValueDescription={m.filters.useValue}
+                  onChange={(option) => { setLabelKeyDraft(option?.value ?? ''); setLabelValueDraft(''); setFilterError(''); }} />
+              </Field>
+              <ProblemVariable key={labelKeyDraft} target={{ field: 'label', key: labelKeyDraft }} className={styles.field}
+                query={query} value={labelValueDraft} onChange={setLabelValueDraft} />
+              <Button type="submit" variant="secondary" disabled={!labelKeyDraft && !query.labelKeyPresent}>{m.common.apply}</Button>
+            </form>
             <div className={styles.filterRow}>
               <Field label={m.filters.workflow} className={styles.field}>
                 <Select aria-label={m.filters.workflow} options={workflowOptions} value={query.workflow}
@@ -916,47 +1019,38 @@ function Workspace() {
                 <Select aria-label={m.filters.workState} options={workStateOptions} value={query.workState}
                   onChange={(option) => applySingleFilter({ workState: option.value ?? '' })} />
               </Field>
-              {problemColumns.filter((column) => !columns.includes(column)).map((column) => (
-                <ProblemColumnFilter key={column} column={column} labeled {...columnFilters} />
+            </div>
+            <div className={styles.filterRow}>
+              {problemColumns.map((column) => (
+                <span key={column} className={columns.includes(column) ? styles.compactFilter : undefined}>
+                  <ProblemColumnFilter column={column} labeled {...columnFilters} />
+                </span>
               ))}
             </div>
-            <form onSubmit={applyLabels} className={styles.filterRow}>
-              <Field label={m.filters.labelKey} className={styles.field}>
-                <Input aria-label={m.filters.labelKey} list="problem-desk-label-list" placeholder={m.filters.labelKeyPlaceholder}
-                  value={labelKeyDraft} onChange={(event) => setLabelKeyDraft(event.currentTarget.value)} />
-              </Field>
-              <Field label={m.filters.labelValue} className={styles.field}>
-                <Input aria-label={m.filters.labelValue} placeholder={m.filters.labelValuePlaceholder}
-                  value={labelValueDraft} onChange={(event) => setLabelValueDraft(event.currentTarget.value)} />
-              </Field>
-              <Button type="submit" variant="secondary">{m.common.apply}</Button>
-              <datalist id="problem-desk-label-list">
-                {labelOptions.map(({ value }) => <option key={value} value={value} />)}
-              </datalist>
-            </form>
             {filterError && <div role="alert" className={styles.fieldError}>{filterError}</div>}
           </div>
         )}
 
         {policy && (
           <ProblemTable {...columnFilters}
-            problems={listing?.problems ?? []}
+            problems={listLoading ? [] : listing?.problems ?? []}
             severityKey={listing?.severityKey ?? policy.doc.severityKey}
             columns={columns} selectedId={selectedId} now={now} onOpen={openProblem} />
         )}
-        {listLoading && !listing && <TableSkeleton />}
+        {listLoading && !policyError && <TableSkeleton />}
         {empty && (
-          <div className={styles.empty}>
-            <h2>{activeFilters > 0 ? m.filters.noMatches : emptyTitle(query.view, m)}</h2>
+          <EmptyState
+            variant={activeFilters > 0 ? 'not-found' : 'call-to-action'}
+            role="status"
+            message={activeFilters > 0 ? m.filters.noMatches : emptyTitle(query.view, m)}
+            button={activeFilters > 0
+              ? <Button size="sm" variant="secondary" onClick={resetAllFilters}>{m.empty.resetFilters}</Button>
+              : undefined}
+          >
             {activeFilters === 0 && <p>{emptyBody(query.view, m)}</p>}
-            {activeFilters > 0 && (
-              <Button size="sm" variant="secondary" onClick={resetAllFilters}>
-                {m.empty.resetFilters}
-              </Button>
-            )}
-          </div>
+          </EmptyState>
         )}
-        {listing && (
+        {listing && !listLoading && (
           <div className={styles.pagination}>
              <Pagination
                currentPage={Math.floor(query.offset / query.limit) + 1}
@@ -984,11 +1078,6 @@ function Workspace() {
           </div>
         )}
       </section>
-      <div className={styles.meta} role="status">
-        {listLoading && <span>{m.common.loading}</span>}
-        {refreshing && <span>{m.common.refreshing}</span>}
-        {listing && showSummary && <span>{listing.source.lastSuccess ? m.source.lastSuccess(formatDate(listing.source.lastSuccess)) : m.source.never}</span>}
-      </div>
 
       <DetailDrawer
         selectedId={selectedId}
@@ -1004,10 +1093,11 @@ function Workspace() {
         levels={listing?.levels ?? policy?.doc.levels ?? []}
         severityKey={listing?.severityKey ?? policy?.doc.severityKey ?? ''}
         policy={policy?.doc}
-        preferences={preferences}
+        onLabelFilter={(key, value) => closeDrawer(key === 'group' && value && fitsFilter(value, 256)
+          ? { group: value } : { labelKey: key, labelValue: value, labelKeyPresent: true, labelValuePresent: true })}
         onWorkflowChanged={() => setRefreshToken((value) => value + 1)}
         onDraftChange={setDraft}
-        onClose={closeDrawer}
+        onClose={() => closeDrawer()}
         onRetry={() => setDetailAttempt((value) => value + 1)}
         onAck={acknowledge}
         onUnack={unacknowledge}
@@ -1104,10 +1194,12 @@ function DeepLinkNotice({
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  page: css`
-     min-width: 0;
-     padding-bottom: ${theme.spacing(2)};
-   `,
+  page: css({
+    ...problemControls,
+    containerType: 'inline-size',
+    minWidth: 0,
+    paddingBottom: theme.spacing(2),
+  }),
   headerActions: css`
     display: flex;
     align-items: center;
@@ -1115,38 +1207,43 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1)};
     flex-wrap: wrap;
     flex: 0 1 auto;
+    @media (max-width: 700px) {
+      justify-content: flex-start;
+      gap: ${theme.spacing(0.5)};
+      button, a { min-height: 44px; min-width: 44px; }
+    }
+  `,
+  adminLabel: css`
+    @media (max-width: 700px) { display: none; }
   `,
   tabs: css`
-    margin-top: ${theme.spacing(1.5)};
-    overflow-x: auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    border-bottom: 1px solid ${theme.colors.border.weak};
+    margin-bottom: ${theme.spacing(1.5)};
+    > :first-child { max-width: 100%; overflow-x: auto; border: 0; }
+    @container (max-width: 26rem) {
+      [role='tab'] { padding-inline: ${theme.spacing(0.5)}; }
+      [role='tablist'] > div { padding-inline: 0; }
+    }
   `,
   stats: css`
     display: flex;
     flex-wrap: wrap;
-    align-items: stretch;
-    border: 1px solid ${theme.colors.border.weak};
-    border-radius: ${theme.shape.radius.default};
-    background: ${theme.colors.background.secondary};
-    margin: ${theme.spacing(1.5)} 0;
-    padding: ${theme.spacing(0.5)} ${theme.spacing(1)};
+    margin-bottom: ${theme.spacing(1)};
   `,
   stat: css`
     display: flex;
     align-items: baseline;
     gap: ${theme.spacing(0.5)};
-    padding: ${theme.spacing(0.5)} ${theme.spacing(1.25)};
-    border-right: 1px solid ${theme.colors.border.weak};
-    &:last-child {
-      border-right: 0;
-    }
-    @media (max-width: 640px) {
-      padding: ${theme.spacing(0.5)} ${theme.spacing(0.75)};
-    }
+    padding: ${theme.spacing(0.5, 2, 0.5, 0)};
   `,
   statLabel: css`
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   `,
   statValue: (tone: string) => css`
     font-variant-numeric: tabular-nums;
@@ -1172,11 +1269,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
   `,
   advanced: css`
-    padding: ${theme.spacing(1.5)};
-    border-bottom: 1px solid ${theme.colors.border.weak};
-    background: ${theme.colors.background.canvas};
-    display: grid;
-    gap: ${theme.spacing(1)};
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: ${theme.spacing(1, 2)};
+    margin-bottom: ${theme.spacing(1.5)};
+    > form { flex: 1 1 35rem; }
+    > form + div { flex: 1 1 28rem; }
+    @media (max-width: 700px), (pointer: coarse) {
+      &, > form, > div { row-gap: ${theme.spacing(2)}; }
+      margin-bottom: ${theme.spacing(3)};
+    }
   `,
   rangeHint: css`
     display: inline-flex;
@@ -1190,11 +1293,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: flex-end;
     flex-wrap: wrap;
     gap: ${theme.spacing(1.5)};
-     padding: ${theme.spacing(1)} ${theme.spacing(1.5)};
-     border-bottom: 1px solid ${theme.colors.border.weak};
+    margin-bottom: ${theme.spacing(1.5)};
   `,
   rangeField: css`
-    flex: 1 1 420px;
+    flex: 0 1 auto;
     min-width: 0;
     margin-bottom: 0;
   `,
@@ -1204,37 +1306,67 @@ const getStyles = (theme: GrafanaTheme2) => ({
     flex-wrap: wrap;
     gap: ${theme.spacing(1)};
     > div {
-      min-width: 160px;
+      min-width: 0;
+      max-width: 100%;
       margin-bottom: 0;
     }
   `,
   filterRow: css`
     display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
     align-items: flex-end;
     flex-wrap: wrap;
     gap: ${theme.spacing(1)};
+    > span:empty { display: none; }
+  `,
+  toolbarSort: css`
+    display: none;
+    @container (max-width: 80rem) { display: inline-flex; }
+  `,
+  compactFilter: css`
+    @container (width > 80rem) { display: none; }
   `,
   field: css`
-    flex: 0 1 168px;
-    min-width: 140px;
+    flex: 1 1 14rem;
+    min-width: min(100%, 12rem);
     margin-bottom: 0;
-    @media (max-width: 640px) {
-      flex: 1 1 100%;
+  `,
+  group: css`
+    flex: 1 1 12rem;
+    max-width: 17rem;
+  `,
+  host: css`
+    flex: 1 1 16rem;
+    max-width: 23rem;
+  `,
+  search: css`
+    flex: 2 1 18rem;
+    max-width: 32rem;
+    > div { margin-bottom: 0; }
+  `,
+  filterActions: css`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+    max-width: 100%;
+    flex: 1 0 auto;
+    > button:last-child { margin-left: auto; }
+    @container (max-width: 28rem) {
+      button { padding-inline: ${theme.spacing(0.75)}; }
+      button > svg { display: none; }
     }
   `,
-   search: css`
-     display: flex;
-     align-items: center;
-     gap: ${theme.spacing(0.75)};
-     flex: 1 1 280px;
-     min-width: 0;
-     max-width: 540px;
-     @media (max-width: 640px) { flex-basis: 100%; max-width: none; }
-   `,
-   export: css`
-     margin-left: auto;
-     @media (max-width: 640px) { margin-left: 0; }
-   `,
+  applied: css`
+    display: flex;
+    margin-bottom: ${theme.spacing(1)};
+    button { max-width: 100%; height: auto; }
+  `,
+  labelText: css`
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  `,
   fieldError: css`
     color: ${theme.colors.error.text};
     font-size: ${theme.typography.bodySmall.fontSize};
@@ -1247,63 +1379,40 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1.5)};
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
-    margin: ${theme.spacing(1)} 0;
+    padding-block: ${theme.spacing(0.5)};
+    &:empty { padding: 0; }
   `,
   tableCard: css`
     min-width: 0;
-    border: 1px solid ${theme.colors.border.weak};
-    border-radius: ${theme.shape.radius.default};
-    background: ${theme.colors.background.canvas};
-    overflow: hidden;
+    &:focus-visible { outline: 2px solid ${theme.colors.primary.border}; }
   `,
   tableToolbar: css`
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: ${theme.spacing(1)};
     flex-wrap: wrap;
-    padding: ${theme.spacing(1)} ${theme.spacing(1.5)};
-    border-bottom: 1px solid ${theme.colors.border.weak};
-  `,
-  empty: css`
-    padding: ${theme.spacing(6)} ${theme.spacing(3)};
-    text-align: center;
-    color: ${theme.colors.text.secondary};
-    h2 {
-      margin: ${theme.spacing(1.5)} 0 ${theme.spacing(0.5)};
-      color: ${theme.colors.text.primary};
-      font-size: ${theme.typography.h4.fontSize};
+    margin-bottom: ${theme.spacing(1.5)};
+    > div, > form { min-width: 0; margin-bottom: 0; }
+    @container (max-width: 80rem) {
+      > div { flex: 1 1 10rem; max-width: none; }
+      > form { flex: 2 1 14rem; max-width: none; }
     }
-    p {
-      max-width: 62ch;
-      margin: 0 auto ${theme.spacing(2)};
+    @container (max-width: 40rem) {
+      > div { flex-basis: calc(50% - ${theme.spacing(0.5)}); }
+      > form { flex-basis: 100%; }
+    }
+    @container (max-width: 23rem) {
+      > div { flex-basis: 100%; }
     }
   `,
   skeleton: css`
     padding: ${theme.spacing(1.5)};
   `,
   skeletonRow: css`
-    height: 42px;
+    height: 30px;
     margin-bottom: ${theme.spacing(0.75)};
     border-radius: ${theme.shape.radius.default};
-    background: linear-gradient(
-      90deg,
-      ${theme.colors.background.secondary} 25%,
-      ${theme.colors.action.hover} 50%,
-      ${theme.colors.background.secondary} 75%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.4s ease-in-out infinite;
-    @keyframes shimmer {
-      from {
-        background-position: 200% 0;
-      }
-      to {
-        background-position: -200% 0;
-      }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      animation: none;
-    }
+    background: ${theme.colors.background.secondary};
   `,
   pagination: css`
     display: flex;

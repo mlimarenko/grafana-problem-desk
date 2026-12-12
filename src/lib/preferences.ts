@@ -17,27 +17,13 @@ export function writePreference(key: string, value: string): void {
   }
 }
 
-export const drawerSections = ['workflow', 'actions', 'details'] as const;
-export type ViewSection = 'summary' | (typeof drawerSections)[number];
-
-export interface ViewPreferences {
-  visible: ReadonlySet<ViewSection>;
-  setVisible: (section: ViewSection, enabled: boolean) => void;
-}
-
-export function useViewPreferences(): ViewPreferences {
-  const [visible, setSections] = useState(() => {
-    const stored = readPreference('viewSections')?.split(',');
-    return new Set<ViewSection>((['summary', ...drawerSections] as const).filter((section) => stored?.includes(section)));
-  });
+export function useViewPreferences() {
+  const [showSummary, setShowSummary] = useState(() => readPreference('viewSections')?.split(',').includes('summary') ?? false);
   return {
-    visible,
-    setVisible(section, enabled) {
-      const next = new Set(visible);
-      if (enabled) next.add(section);
-      else next.delete(section);
-      setSections(next);
-      writePreference('viewSections', [...next].join(','));
+    showSummary,
+    setSummary(enabled: boolean) {
+      setShowSummary(enabled);
+      writePreference('viewSections', enabled ? 'summary' : '');
     },
   };
 }

@@ -83,7 +83,6 @@ export function normalizeMinimumRole(value: unknown): MinimumRole | undefined {
 }
 
 export interface Facets {
-  hosts: string[];
   assignees: string[];
   labelKeys: string[];
 }
@@ -115,7 +114,8 @@ export interface ActivityItem {
   body?: string;
 }
 
-const hostLabelKeys = ['host', 'hostname', 'piping_host_name'] as const;
+const addressKeys = ['address', 'ip', 'piping_host_address', 'piping_primary_ip4', 'piping_target_address'] as const;
+const hostLabelKeys = ['host', 'hostname', 'piping_host_name', 'instance', ...addressKeys] as const;
 
 export function targetName(problem: Problem): string {
   for (const key of hostLabelKeys) {
@@ -124,11 +124,13 @@ export function targetName(problem: Problem): string {
       return value;
     }
   }
-  return problem.labels.instance?.trim() || '';
+  return '';
 }
 
 export function targetMetadata(problem: Problem): string[] {
-  return [problem.labels.address?.trim(), problem.labels.job?.trim()].filter((value): value is string => Boolean(value));
+  const values = new Set([...addressKeys, 'job'].map(key => problem.labels[key]?.trim()).filter(Boolean));
+  values.delete(targetName(problem));
+  return [...values];
 }
 
 export function problemTitle(problem: Problem): string {

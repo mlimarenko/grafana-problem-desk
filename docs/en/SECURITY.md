@@ -10,6 +10,8 @@ The assignee comes from the authenticated Grafana session. In a single transacti
 
 Comments and acknowledgements are stored in organization-scoped persistent SQLite, separate from Grafana's database. Treat storage and backups as sensitive: comments and alert context may contain operational details. Restrict access, protect backups and apply retention rules appropriate to your environment. Keep the service-account token in secure plugin configuration.
 
-An acknowledgement does not mute or resolve an alert. The plugin is unsigned; allow it only by the explicit plugin ID in self-hosted development.
+Silence requests go directly to Grafana Alertmanager in the signed-in user's session. Grafana checks the user's permissions to read alerts and create silences. Never grant the sync token write access for this feature.
+
+The plugin is unsigned; allow it only by the explicit plugin ID in self-hosted development.
 
 For vulnerability reporting, see the [security policy](../../SECURITY.md).
